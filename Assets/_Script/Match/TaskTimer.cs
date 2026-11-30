@@ -179,6 +179,9 @@ public class TaskTimer : MonoBehaviour
 
     private void Update()
     {
+        // 30 Nov fix: the box and keys are Editor / Development Build only. Before, a normal build still
+        // showed the box when a player pressed F3 (the summary above says "debug only", but nothing checked it).
+        if (!Debug.isDebugBuild) return;
         if (Keyboard.current == null) return;
         if (Keyboard.current[reportKey].wasPressedThisFrame) LogReport();
         if (Keyboard.current[overlayKey].wasPressedThisFrame) overlayVisible = !overlayVisible;
@@ -233,7 +236,7 @@ public class TaskTimer : MonoBehaviour
 
     private void OnGUI()
     {
-        if (!showOverlay || !overlayVisible) return;
+        if (!Debug.isDebugBuild || !showOverlay || !overlayVisible) return; // 30 Nov: Editor / Development Build only
 
         string text = samples.Count == 0
             ? $"TaskTimer: waiting for first task…\n{overlayKey} = hide"
