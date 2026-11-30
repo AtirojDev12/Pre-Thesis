@@ -69,6 +69,8 @@ public sealed class MapWalker : InteractableBase
     private Transform follow;
     private float followStop = 1.6f;
     private float nextPath, nextSync, nextPick;
+    private Vector3 roamCheckPos;   // 30 Nov: roam progress check
+    private float roamCheckAt;
     private NavMeshPath path;
     private Vector3[] corners = new Vector3[16];
     private int cornerCount, cornerIndex;
@@ -212,7 +214,15 @@ public sealed class MapWalker : InteractableBase
     public void ServerSetSpeed(float metresPerSecond) => speed = Mathf.Max(0.1f, metresPerSecond);
     public void ServerStop() { mode = Mode.Idle; follow = null; }
     public void ServerGoTo(Vector3 point) { mode = Mode.GoTo; goal = point; follow = null; nextPath = 0f; }
-    public void ServerRoam() { mode = Mode.Roam; follow = null; goal = MapNav.RandomPoint(transform.position); nextPath = 0f; }
+    public void ServerRoam()
+    {
+        mode = Mode.Roam;
+        follow = null;
+        goal = MapNav.RandomPoint(transform.position);
+        nextPath = 0f;
+        roamCheckPos = transform.position;
+        roamCheckAt = Time.time + 3f;
+    }
     public void ServerFollow(Transform target, float stopDistance) { mode = Mode.Follow; follow = target; followStop = stopDistance; nextPath = 0f; }
     public void ServerSay(string line) => bubble = line ?? "";
     public void ServerSetLight(bool on) => lightOn = on;
@@ -262,6 +272,15 @@ public sealed class MapWalker : InteractableBase
         {
             case Mode.GoTo: Move(goal); break;
             case Mode.Roam:
+                // 30 Nov fix (clip): a roamer whose goal could not be reached stood still forever (it only
+                // picked a new goal on arrival). No progress for 3 s = pick a new goal.
+                if (Time.time >= roamCheckAt)
+                {
+                    bool noProgress = FlatDistance(transform.position, roamCheckPos) < 0.3f;
+                    roamCheckPos = transform.position;
+                    roamCheckAt = Time.time + 3f;
+                    if (noProgress) { goal = transform.position; nextPick = 0f; } // forces the pick below
+                }
                 if (FlatDistance(transform.position, goal) < 1f && Time.time >= nextPick)
                 {
                     nextPick = Time.time + 0.5f; // a failed pick (stays put) is not retried every frame
@@ -463,11 +482,25 @@ public sealed class MapWalker : InteractableBase
     {
         if (isOut && (builtBody != body || builtSeed != modelSeed)) BuildBody();
         MapMockups.SetSeated(mockup, seatedLook);
-        if (visual != null && visual.gameObject.activeSelf != isOut) visual.gameObject.SetActive(isOut);
+        if (visual != null && visual.gameObject.activeSelf != isOut)
+        {
+            visual.gameObject.SetActive(isOut);
+            // 30 Nov fix (clip): switching the model off resets its Animator (IsWalking back to false), but
+            // walkingShown kept "walking", so the next time the ghost came out it slid in its idle pose.
+            if (isOut) ResetWalkAnimation();
+        }
         if (fallback != null && fallback.activeSelf != isOut) fallback.SetActive(isOut);
         if (torch == null) MakeTorch();
         torch.enabled = isOut && lightOn;
         if (!isOut && bubbleCanvas != null) bubbleCanvas.gameObject.SetActive(false);
+    }
+
+    /// <summary>LOCAL. Start the walk animation from "not walking" (LocalTick sends "walking" again when it moves).</summary>
+    private void ResetWalkAnimation()
+    {
+        walkingShown = false;
+        lastPos = transform.position;
+        if (visual != null) visual.SetWalking(false);
     }
 
     private void BuildBody()
@@ -517,6 +550,7 @@ public sealed class MapWalker : InteractableBase
             visual.transform.SetParent(transform, true);
             visual.transform.localPosition = Vector3.up; // capsule-centre convention of the customer bodies
             visual.transform.localRotation = Quaternion.identity;
+            ResetWalkAnimation(); // 30 Nov: a new model starts idle; send "walking" again when it moves
             return;
         }
         // No ghost model set up: a dark capsule.
