@@ -101,7 +101,8 @@ public abstract class Enemy_Abstract_Class : NetworkBehaviour
         if (!HasAiAuthority) return;
 
         // Dev cheat "Ghosts frozen" (F1 panel, Editor / Development Build only).
-        if (DevFrozen)
+        // 4 Dec (Mr.k): also frozen while the VIP guest is here (MatchDirector.WorldPaused).
+        if (DevFrozen || MatchDirector.WorldPaused)
         {
             if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh && !agent.isStopped)
             {

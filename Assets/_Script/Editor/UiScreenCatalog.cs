@@ -24,6 +24,7 @@ public static class UiScreenCatalog
     public const string GameHudPrefab = "Assets/Prefab/GAME HUD.prefab";
     public const string HotbarScreen = "GAME HUD > Hotbar";
     public const string BarsScreen = "GAME HUD > Status Bars";
+    public const string ProgressionScreen = "GAME HUD > Progression Bar"; // 4 Dec
 
     public sealed class Entry
     {
@@ -42,6 +43,7 @@ public static class UiScreenCatalog
         new Entry { category = Hud, screen = "GAME HUD", label = "Game HUD (health, stamina, sanity, crosshair)", how = "Lobby and match.", prefab = GameHudPrefab, script = "Assets/_Script/UI/PersistentHUD.cs" },
         new Entry { category = Hud, screen = BarsScreen, label = "Status bars (frame + fill)", how = "Match: noise, flashlight, throw, task progress, walkie battery.", prefab = GameHudPrefab, part = "HUD Bars", script = "Assets/_Script/UI/Hub/HudBar.cs" },
         new Entry { category = Hud, screen = HotbarScreen, label = "Hotbar (slots + item icons)", how = "Lobby and match.", prefab = GameHudPrefab, part = "Hotbar", script = "Assets/_Script/UI/Hub/HotbarView.cs", related = new[] { "Assets/Resources/Items" } },
+        new Entry { category = Hud, screen = ProgressionScreen, label = "Progression Bar (status lines + messages)", how = "Match: VIP timer, security guard, hidden things, rule messages.", prefab = GameHudPrefab, part = ProgressionBar.ObjectName, script = "Assets/_Script/UI/Hub/ProgressionBar.cs", related = new[] { "Assets/Resources/Tuning/MapRuleTuning.asset" } },
         E(Hud, "Match HUD (clock)", "Match clock", "Match, top of the screen.", "Assets/_Script/UI/MatchHUD.cs"),
 
         // ---- Menus
@@ -79,7 +81,6 @@ public static class UiScreenCatalog
         E(Ticket, "Ticket Score", "Ticket score", "Ticket Zone: sell tickets.", "Assets/_Script/TicketMinigame/TicketMinigame.cs"),
 
         // ---- Ghosts and Rules
-        E(GhostsAndRules, "Rule Toast", "Rule messages", "Break a zone rule (short red line).", "Assets/_Script/Rules/RuleFx.cs"),
         E(GhostsAndRules, "Sanity Screen", "Sanity screen effects", "Match: low sanity.", "Assets/_Script/Sanity/SanityEffects.cs", "Assets/Resources/Tuning/SanitySettings.asset"),
         E(GhostsAndRules, "Sanity Jumpscare", "Sanity jumpscare", "Match: very low sanity.", "Assets/_Script/Sanity/SanityEffects.cs", "Assets/Resources/Tuning/SanitySettings.asset"),
         E(GhostsAndRules, "Local Ghost Warning", "Ghost-near dark border", "Match: a ghost comes near.", "Assets/_Script/Player/GhostWarningEffect.cs"),
@@ -87,13 +88,19 @@ public static class UiScreenCatalog
             "Assets/Resources/Items/WorldGhostPart_Head.prefab", "Assets/Resources/Items/WorldGhostPart_LeftArm.prefab",
             "Assets/Resources/Items/WorldGhostPart_RightArm.prefab", "Assets/Resources/Items/WorldGhostPart_UpperBody.prefab"),
         E(GhostsAndRules, "Ghost Speech", "Missing Parts Ghost speech bubble", "Match: the Missing Parts Ghost talks.", "Assets/_Script/Ghosts/MissingPartsGhost.cs"),
+        // 4 Dec: customers ("The door is closed... could you open it for me?"), the VIP, hidden things, toilet ghosts.
+        E(GhostsAndRules, "NPC Speech Bubble", "NPC speech bubble (customers, VIP, map rule ghosts)",
+            "Match: a customer at a shut door asks you to open it (the lines are in MapRuleTuning).", "Assets/_Script/MapRules/MapWalker.cs",
+            "Assets/Resources/Tuning/MapRuleTuning.asset"),
 
         // ---- World boards
         E(WorldBoards, "Task Board Canvas", "Zone task boards (in the world)", "Match: the boards in each zone. One change = every board.", "Assets/_Script/Match/ZoneTaskList.cs"),
     };
 
     /// <summary>16 Nov: old code-built screens that are now GAME HUD parts. Their old prefabs and saved entries are removed.</summary>
-    public static readonly string[] MovedIntoGameHud = { "Hotbar HUD", "Noise Meter HUD", "Chore Progress HUD", "Flashlight HUD", "Throw Charge HUD" };
+    /// 4 Dec: "Rule Toast" and "Map Rule Timer" are the GAME HUD's Progression Bar now.
+    public static readonly string[] MovedIntoGameHud = { "Hotbar HUD", "Noise Meter HUD", "Chore Progress HUD", "Flashlight HUD", "Throw Charge HUD",
+        "Rule Toast", "Map Rule Timer" };
 
     public static bool WasMovedIntoGameHud(string screen)
     {

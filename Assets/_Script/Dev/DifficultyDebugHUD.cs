@@ -7,7 +7,9 @@ using UnityEngine.InputSystem;
 /// 6 Oct (Mr.k): "I can't see if the difficulty works."
 ///
 /// Small box at the top-left during a match, Editor and Development Builds ONLY
-/// (the whole file is removed from a normal build). F3 = hide / show.
+/// (the whole file is removed from a normal build). F4 = hide / show.
+/// 4 Dec 2026 (Mr.k): was F3, the same key as the TaskTimer box, so F3 swapped the two boxes
+/// (one hid, the other showed, both in the top-left corner). Now F4, and drawn under the TaskTimer box.
 ///
 /// Shows what this round REALLY runs on, as the server decided it:
 ///   - difficulty + which DifficultyProfile asset was used
@@ -47,7 +49,7 @@ public sealed class DifficultyDebugHUD : MonoBehaviour
     private void Update()
     {
         Keyboard keyboard = Keyboard.current;
-        if (keyboard != null && keyboard.f3Key.wasPressedThisFrame) visible = !visible;
+        if (keyboard != null && keyboard.f4Key.wasPressedThisFrame) visible = !visible;
 
         // Rebuild the text a few times a second, not every OnGUI call (no garbage per frame).
         if (Time.unscaledTime < nextRefresh) return;
@@ -61,7 +63,7 @@ public sealed class DifficultyDebugHUD : MonoBehaviour
         if (match == null) return "";
 
         text.Clear();
-        text.Append("<b>DIFFICULTY (dev build)</b>   F3 hide\n");
+        text.Append("<b>DIFFICULTY (dev build)</b>   F4 hide\n");
         text.Append("Difficulty: <b>").Append(Label(match.Difficulty)).Append("</b>   asset: ")
             .Append(string.IsNullOrEmpty(match.ProfileName) ? "<color=#FF6060>NONE (built-in defaults!)</color>" : match.ProfileName)
             .Append('\n');
@@ -126,7 +128,8 @@ public sealed class DifficultyDebugHUD : MonoBehaviour
             content.text = shown;
             size = boxStyle.CalcSize(content);
         }
-        GUI.Box(new Rect(12f, 12f, size.x, size.y), content, boxStyle);
+        // 4 Dec: under the TaskTimer box (10, 10, 260 x 74), so both can be open together.
+        GUI.Box(new Rect(12f, 92f, size.x, size.y), content, boxStyle);
     }
 }
 #endif

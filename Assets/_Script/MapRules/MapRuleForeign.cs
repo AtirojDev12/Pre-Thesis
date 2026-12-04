@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Mirror;
 using UnityEngine;
 using UnityEngine.AI;
 
@@ -10,6 +11,10 @@ using UnityEngine.AI;
 ///   One that is not hit in time GETS IN and pesters until morning:
 ///     - it walks to a chore spot and blocks it for a short time, then moves on,
 ///     - every time you see it you lose a little sanity.
+/// 4 Dec 2026 (Mr.k): easier to find. Fewer things with more time (tuning asset), hidden 8-30 m from
+///   a player (not the farthest corner), a purple glow + giggle on each (MapWalker), a speech
+///   bubble, and a status line with how many are left and the time (Progression Bar).
+///   While the VIP is here (MatchDirector.WorldPaused) their timers wait.
 /// Numbers: MapRuleTuning (Map Rule 1). Walker role: "Foreign" (one walker per thing).
 /// </summary>
 public sealed class MapRuleForeign : MapEventBase
@@ -35,13 +40,23 @@ public sealed class MapRuleForeign : MapEventBase
     private readonly Dictionary<PlayerHealth, float> nextDrain = new Dictionary<PlayerHealth, float>();
     private static MapRuleForeign instance;
 
+    // 4 Dec: every PC shows "N left, time" on the Progression Bar.
+    [SyncVar] private int hiddenShown;
+    [SyncVar] private double nextDeadline;
+    private string shownLine = "";
+    private int shownLeft = -1, shownSeconds = -1;
+
     /// <summary>Hidden things still to find (not hit, not in yet). SERVER / host.</summary>
     public static int HiddenLeft => instance != null ? instance.CountHidden() : 0;
     /// <summary>Things that got in. SERVER / host.</summary>
     public static int PestCount => instance != null ? instance.CountPests() : 0;
 
     private void Awake() => instance = this;
-    private void OnDestroy() { if (instance == this) instance = null; }
+    private void OnDestroy()
+    {
+        if (instance == this) instance = null;
+        ProgressionBar.SetLine(ProgressionBar.HiddenLine, "");
+    }
 
     /// <summary>SERVER. A thing that got in stands at this chore spot: nobody can work on it.</summary>
     public static bool ServerBlocks(ZoneChoreSpot spot)
@@ -55,7 +70,12 @@ public sealed class MapRuleForeign : MapEventBase
 
     private void Update()
     {
-        if (!IsServerSide) return;
+        if (IsServerSide) ServerUpdate();
+        LocalStatus();
+    }
+
+    private void ServerUpdate()
+    {
         switch (state)
         {
             case State.Waiting:
@@ -63,9 +83,49 @@ public sealed class MapRuleForeign : MapEventBase
                 break;
             case State.Running:
                 if (!NightRunning) { End(); break; }
+                if (MatchDirector.WorldPaused) { WaitForVip(); break; } // 4 Dec: the VIP is here
                 Tick();
                 break;
         }
+        SyncStatus();
+    }
+
+    /// <summary>SERVER. 4 Dec: the VIP stops everything: hidden things keep their time left.</summary>
+    private void WaitForVip()
+    {
+        foreach (Thing t in things) if (!t.pest) t.deadline += Time.deltaTime;
+    }
+
+    /// <summary>SERVER. 4 Dec: how many are hidden and the soonest time, for the status line.</summary>
+    private void SyncStatus()
+    {
+        int left = 0;
+        double soonest = 0d;
+        if (state == State.Running)
+            foreach (Thing t in things)
+            {
+                if (t.pest || t.walker == null || !t.walker.IsOut) continue;
+                left++;
+                if (soonest <= 0d || t.deadline < soonest) soonest = t.deadline;
+            }
+        if (hiddenShown != left) hiddenShown = left;
+        // Moved by WaitForVip every frame: only resend when it moved by half a second.
+        if (System.Math.Abs(nextDeadline - soonest) > 0.5d) nextDeadline = soonest;
+    }
+
+    // ---- Client: status line ---------------------------------------------------------------
+
+    private void LocalStatus()
+    {
+        bool show = hiddenShown > 0 && MatchDirector.Instance != null && MatchDirector.Instance.InMatch;
+        int seconds = show ? Mathf.Max(0, Mathf.CeilToInt((float)(nextDeadline - Now))) : -1;
+        if (show && MatchDirector.WorldPaused && shownSeconds >= 0) seconds = shownSeconds; // frozen for the VIP
+        int left = show ? hiddenShown : -1;
+        if (left == shownLeft && seconds == shownSeconds) return;
+        shownLeft = left;
+        shownSeconds = seconds;
+        shownLine = show ? T.foreignStatusLine.Replace("{left}", left.ToString()).Replace("{time}", $"{seconds / 60}:{seconds % 60:00}") : "";
+        ProgressionBar.SetLine(ProgressionBar.HiddenLine, shownLine);
     }
 
     /// <summary>SERVER. 23 Nov: F1 dev cheat: new hidden things now (without the VIP).</summary>
@@ -98,6 +158,7 @@ public sealed class MapRuleForeign : MapEventBase
             Vector3 at = HidePoint(out float yaw);
             w.ServerAppear(at, MapWalker.Body.AnyGhost, yaw);
             w.ServerSetHittable(true);
+            w.ServerSay(T.foreignBubble); // 4 Dec: easier to find
             w.ServerHit -= OnHit;
             w.ServerHit += OnHit;
             things.Add(new Thing { walker = w, deadline = Now + T.foreignSeconds });
@@ -118,14 +179,19 @@ public sealed class MapRuleForeign : MapEventBase
         things.Clear();
     }
 
-    /// <summary>Against a wall (NavMesh edge), far from every player.</summary>
+    /// <summary>
+    /// Against a wall (NavMesh edge), away from every player.
+    /// 4 Dec: not the farthest corner any more: the first point between foreignMinPlayerDistance and
+    /// foreignMaxPlayerDistance from the nearest player (and not next to another thing) wins.
+    /// </summary>
     private Vector3 HidePoint(out float yaw)
     {
         Vector3 best = transform.position;
         Vector3 bestNormal = Vector3.forward;
         float bestNear = -1f;
         float want = T.foreignMinPlayerDistance * T.foreignMinPlayerDistance;
-        for (int i = 0; i < 16; i++)
+        float most = T.foreignMaxPlayerDistance > 0f ? T.foreignMaxPlayerDistance * T.foreignMaxPlayerDistance : float.MaxValue;
+        for (int i = 0; i < 24; i++)
         {
             Vector3 p = MapNav.RandomPoint(transform.position);
             Vector3 normal = Vector3.forward;
@@ -136,9 +202,12 @@ public sealed class MapRuleForeign : MapEventBase
             }
             float near = float.MaxValue;
             foreach (PlayerHealth h in players) near = Mathf.Min(near, (h.transform.position - p).sqrMagnitude);
-            foreach (Thing t in things) if (t.walker != null) near = Mathf.Min(near, (t.walker.transform.position - p).sqrMagnitude * 4f);
-            if (near > bestNear) { bestNear = near; best = p; bestNormal = normal; }
-            if (near >= want * 4f) break;
+            bool spread = true;
+            foreach (Thing t in things) if (t.walker != null && (t.walker.transform.position - p).sqrMagnitude < want) spread = false;
+            bool good = near >= want && near <= most && spread;
+            if (good) { best = p; bestNormal = normal; break; }
+            float score = spread ? near : near * 0.25f; // no good point: the farthest, apart from the others
+            if (score > bestNear) { bestNear = score; best = p; bestNormal = normal; }
         }
         // Faces the wall (hiding): the edge normal points away from the wall.
         Vector3 face = -bestNormal;
@@ -176,6 +245,7 @@ public sealed class MapRuleForeign : MapEventBase
     {
         t.pest = true;
         t.walker.ServerSetHittable(false);
+        t.walker.ServerSay("");
         t.walker.ServerSetSpeed(T.pestSpeed);
         t.walker.ServerSetLookReports(T.pestSightAngle, 30f);
         NextSpot(t);

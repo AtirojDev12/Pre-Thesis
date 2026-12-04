@@ -13,7 +13,14 @@ using UnityEngine.UI;
 ///   Not done in time (real seconds, MapRuleTuning.vipSeconds): everyone gets a jumpscare
 ///   and loses half of their CURRENT sanity (decimals rounded down). The clock runs again.
 ///   Solo: the same player may escort and crank.
-/// When it is over (served or failed) Map Rules 2 and 1 start (<see cref="Finished"/>).
+/// When it is over (served or failed) Map Rule 1 starts (<see cref="Finished"/>).
+/// 4 Dec 2026 (Mr.k):
+///   - While it runs EVERYTHING else waits (MatchDirector.WorldPaused): customers, zone rules,
+///     task / film timers, ghosts, map events and sanity loss.
+///   - From its arrival: no more human customers (<see cref="HumansGone"/>), and the 03:00 blackout
+///     (every light out except the Staff room and the Ticket zone, BuildingLightManager.SetBlackout).
+///   - The timer is a line on the GAME HUD's Progression Bar (was its own "Map Rule Timer" canvas).
+///   - Map Rule 2 (security guard) has its own times now (01:30 / 02:30 / 03:30).
 /// Walker role: "VIP". Seat + entrance + projector: placed by the setup tool, move them freely.
 /// </summary>
 public sealed class MapRuleVip : MapEventBase
@@ -43,6 +50,14 @@ public sealed class MapRuleVip : MapEventBase
     public bool Finished => stage == Stage.Served || stage == Stage.Failed;
     /// <summary>The VIP is waiting for someone, following, or seated (the clock is stopped).</summary>
     public bool Running => stage == Stage.Arrived || stage == Stage.Seated;
+    /// <summary>4 Dec: the VIP has come tonight (now or before): no more human customers. Every machine.</summary>
+    public static bool HumansGone => Instance != null && Instance.stage != Stage.Waiting;
+    /// <summary>
+    /// 4 Dec fix (VIP + Missing Parts ghost in one spot): the VIP is here, or it is due right now
+    /// (03:00 reached, e.g. the clock jumped with a dev cheat). Other visitors must not appear now.
+    /// </summary>
+    public static bool ServerVipWaiting => Instance != null &&
+        (Instance.Running || (Instance.stage == Stage.Waiting && NightRunning && NightMinutes >= T.mapRulesHour * 60));
     public float SecondsLeft => Running ? Mathf.Max(0f, (float)(deadline - Now)) : 0f;
     public Transform Seat => seat;
 
@@ -54,12 +69,15 @@ public sealed class MapRuleVip : MapEventBase
     private MatchDirector startedFor;
     private readonly List<PlayerHealth> players = new List<PlayerHealth>();
 
-    // Client: the timer line on screen.
-    private GameObject timerRoot;
-    private TMP_Text timerText;
+    // Client: the timer line on the Progression Bar (4 Dec).
+    private string shownTimer = "";
 
     private void Awake() => Instance = this;
-    private void OnDestroy() { if (Instance == this) Instance = null; if (timerRoot != null) Destroy(timerRoot); }
+    private void OnDestroy()
+    {
+        if (Instance == this) Instance = null;
+        ProgressionBar.SetLine(ProgressionBar.VipLine, "");
+    }
 
     private void Update()
     {
@@ -101,6 +119,10 @@ public sealed class MapRuleVip : MapEventBase
         escort = null;
         stage = Stage.Waiting;
         cranks = 0;
+        filmIn = false;      // 4 Dec fix: the film, seat and sitting state were kept from the last match
+        seatIndex = -1;
+        seatedDown = false;
+        if (BuildingLightManager.Instance != null) BuildingLightManager.Instance.SetBlackout(false);
     }
 
     private void Arrive()
@@ -112,17 +134,65 @@ public sealed class MapRuleVip : MapEventBase
         deadline = Now + T.vipSeconds;
         if (MatchDirector.Instance != null) MatchDirector.Instance.ServerSetClockPaused(true);
         vip = MapWalker.ServerTake(Role);
+        if (vip == null) Debug.LogWarning("[Map Rules] No free \"VIP\" walker: run Tools > Pre-Thesis > One Step > Map Rules. The VIP cannot be served.", this);
         if (vip != null)
         {
             Vector3 at = entrance != null ? entrance.position : DefaultEntrance();
+            at = ClearSpotNear(at, vip); // 4 Dec fix: never inside another ghost / walker (E could not reach the VIP)
             vip.ServerAppear(at, MapWalker.Body.Vip); // 23 Nov: VIP ghost mockup (not an NPC ghost)
             vip.ServerSetSpeed(T.vipSpeed);
             vip.ServerSetPress(T.vipPrompt);
             vip.ServerInteracted -= OnVipPressed;
             vip.ServerInteracted += OnVipPressed;
         }
-        ServerShowAll(false, T.vipArriveLine);
+        // 4 Dec: from now on only the Staff room and the Ticket zone have light.
+        if (BuildingLightManager.Instance != null) BuildingLightManager.Instance.SetBlackout(true);
+        ServerShowAll(false, string.IsNullOrEmpty(T.blackoutLine) ? T.vipArriveLine : T.vipArriveLine + "\n" + T.blackoutLine);
         Debug.Log($"[Map Rules] 3 AM: the VIP guest arrives. Clock stopped. {T.vipSeconds:0} s to serve it.", this);
+    }
+
+    // ---- 4 Dec fix: the VIP appeared INSIDE the Missing Parts ghost -------------------------
+    // The E ray stops at the closest body, so the ghost in front made the VIP impossible to press.
+    // Now the VIP takes the nearest free spot on the NavMesh around the entrance.
+
+    private const float ClearRadius = 1.6f;
+    private static readonly float[] ClearRings = { 0f, 1.8f, 3.2f, 4.6f };
+
+    private static Vector3 ClearSpotNear(Vector3 at, MapWalker self)
+    {
+        List<Vector3> bodies = OtherBodies(self);
+        if (bodies.Count == 0) return at;
+        for (int r = 0; r < ClearRings.Length; r++)
+        {
+            int steps = r == 0 ? 1 : 8;
+            for (int i = 0; i < steps; i++)
+            {
+                float a = i * Mathf.PI * 2f / steps;
+                Vector3 p = at + new Vector3(Mathf.Cos(a), 0f, Mathf.Sin(a)) * ClearRings[r];
+                if (UnityEngine.AI.NavMesh.SamplePosition(p, out UnityEngine.AI.NavMeshHit hit, 1f, UnityEngine.AI.NavMesh.AllAreas)) p = hit.position;
+                else if (r > 0) continue;
+                if (IsClear(p, bodies)) return p;
+            }
+        }
+        Debug.LogWarning("[Map Rules] No free spot near the VIP entrance: it appears at the entrance anyway.");
+        return at;
+    }
+
+    private static List<Vector3> OtherBodies(MapWalker self)
+    {
+        var list = new List<Vector3>();
+        foreach (MissingPartsGhost g in FindObjectsByType<MissingPartsGhost>(FindObjectsSortMode.None))
+            if (g != null && g.IsActive) list.Add(g.transform.position);
+        foreach (MapWalker w in MapWalker.All)
+            if (w != null && w != self && w.IsOut) list.Add(w.transform.position);
+        return list;
+    }
+
+    private static bool IsClear(Vector3 p, List<Vector3> bodies)
+    {
+        for (int i = 0; i < bodies.Count; i++)
+            if (Flat(p, bodies[i]) < ClearRadius) return false;
+        return true;
     }
 
     private Vector3 DefaultEntrance()
@@ -273,46 +343,23 @@ public sealed class MapRuleVip : MapEventBase
 
     private static float Flat(Vector3 a, Vector3 b) { a.y = 0f; b.y = 0f; return Vector3.Distance(a, b); }
 
-    // ---- Client: timer on screen -------------------------------------------------------------
+    // ---- Client: timer line on the Progression Bar (4 Dec) -------------------------------------
 
     private void LocalTimer()
     {
         bool show = Running && MatchDirector.Instance != null && MatchDirector.Instance.InMatch;
-        if (!show) { if (timerRoot != null && timerRoot.activeSelf) timerRoot.SetActive(false); return; }
-        if (timerRoot == null) MakeTimer();
-        if (!timerRoot.activeSelf) timerRoot.SetActive(true);
-        int s = Mathf.CeilToInt(SecondsLeft);
-        string film = filmIn ? "" : "  +  put the VIP film (gold reel, film shelf) in the crank projector";
-        string what = stage == Stage.Arrived ? "Take the VIP to its seat (ghost room)" + film
-            : !filmIn ? "Put the VIP film (gold reel, film shelf) in the crank projector" : $"Crank the projector  {cranks} / {T.crankPresses}";
-        string text = $"VIP  {s / 60}:{s % 60:00}\n<size=70%>{what}</size>";
-        if (timerText.text != text) timerText.text = text;
-    }
-
-    private void MakeTimer()
-    {
-        timerRoot = new GameObject("Map Rule Timer", typeof(RectTransform));
-        DontDestroyOnLoad(timerRoot);
-        Canvas canvas = timerRoot.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 440;
-        CanvasScaler scaler = timerRoot.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920f, 1080f);
-        scaler.matchWidthOrHeight = 0.5f;
-        var textGo = new GameObject("Text", typeof(RectTransform));
-        textGo.transform.SetParent(timerRoot.transform, false);
-        timerText = textGo.AddComponent<TextMeshProUGUI>();
-        timerText.fontSize = 40f;
-        timerText.alignment = TextAlignmentOptions.Top;
-        timerText.color = new Color(1f, 0.82f, 0.35f);
-        timerText.raycastTarget = false;
-        RectTransform r = timerText.rectTransform;
-        r.anchorMin = new Vector2(0.5f, 1f);
-        r.anchorMax = new Vector2(0.5f, 1f);
-        r.pivot = new Vector2(0.5f, 1f);
-        r.anchoredPosition = new Vector2(0f, -150f);
-        r.sizeDelta = new Vector2(1000f, 120f);
+        string text = "";
+        if (show)
+        {
+            int s = Mathf.CeilToInt(SecondsLeft);
+            string film = filmIn ? "" : "  +  put the VIP film (gold reel, film shelf) in the crank projector";
+            string what = stage == Stage.Arrived ? "Take the VIP to its seat (ghost room)" + film
+                : !filmIn ? "Put the VIP film (gold reel, film shelf) in the crank projector" : $"Crank the projector  {cranks} / {T.crankPresses}";
+            text = $"VIP  {s / 60}:{s % 60:00}\n<size=70%>{what}</size>";
+        }
+        if (text == shownTimer) return;
+        shownTimer = text;
+        ProgressionBar.SetLine(ProgressionBar.VipLine, text);
     }
 
     /// <summary>Editor tool.</summary>

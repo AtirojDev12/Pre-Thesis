@@ -147,7 +147,16 @@ public sealed class DevCheatPanel : MonoBehaviour
             case Cheat.CompleteBoards: if (match != null) match.ServerDevCompleteAllZones(); break;
             case Cheat.OpenExit: if (match != null) match.ServerDevOpenExitNow(); break;
             case Cheat.LightsToggle:
-                if (BuildingLightManager.Instance != null) BuildingLightManager.Instance.SetLights(!BuildingLightManager.LightsOn);
+                BuildingLightManager power = BuildingLightManager.Instance;
+                if (power == null) break;
+                if (power.PowerCut || power.Blackout)
+                {
+                    // 4 Dec: a Map Rule holds the lights off: give them all back (guard cut + 03:00 blackout).
+                    power.SetPowerCut(false);
+                    power.SetBlackout(false);
+                    power.SetLights(true);
+                }
+                else power.SetLights(!BuildingLightManager.LightsOn);
                 break;
             // 23 Nov: Map Rules + map events
             case Cheat.AudienceRoamOn:
@@ -260,6 +269,7 @@ public sealed class DevCheatPanel : MonoBehaviour
     private bool showMoney, showPlayer, showMatch, showTasks, showDarkness, showGhost;
     private bool showMapRules; // 23 Nov
     private bool showXRay; // 31 Oct: see everything through walls (DevXRayView)
+    private bool showWarp; // 4 Dec: teleport to the zones
     private readonly System.Collections.Generic.HashSet<string> openBoards = new System.Collections.Generic.HashSet<string>();
     private System.Collections.Generic.List<IDevGhostSource> ghostSources = new System.Collections.Generic.List<IDevGhostSource>();
     private System.Collections.Generic.List<ZoneTaskList> boards = new System.Collections.Generic.List<ZoneTaskList>();
@@ -364,6 +374,9 @@ public sealed class DevCheatPanel : MonoBehaviour
         if (!ServerCheatsAllowed) GUILayout.Label("<color=#FF8060>Host = normal build: only your own-PC cheats work.</color>");
         scroll = GUILayout.BeginScrollView(scroll);
 
+        // 4 Dec: jump to any zone / room (your own body, like "Teleport to ghost").
+        if (Section("Warp  (go to a zone)", ref showWarp)) WarpButtons();
+
         if (Section("Money + items  (your save)", ref showMoney))
         {
             Row(("+100 currency", () => AddMoney(100)), ("+1000 currency", () => AddMoney(1000)));
@@ -418,14 +431,14 @@ public sealed class DevCheatPanel : MonoBehaviour
             GUILayout.Label("  Toilet cleaning time (2 ghosts complain)");
             Row(("Toilet ghosts: START", () => Do(Cheat.ToiletGhostsOn, "Toilet ghosts walk (forced)")),
                 ("Toilet ghosts: STOP", () => Do(Cheat.ToiletGhostsOff, "Toilet ghosts leave (unless toilets are dirty)")));
-            GUILayout.Label("  Map Rule 3: VIP guest (clock stops)");
+            GUILayout.Label("  Map Rule 3: VIP guest (everything stops, blackout, no more humans)");
             Row(("VIP arrives now", () => Do(Cheat.VipStart, "VIP arrives (front door)")),
                 ("VIP film is in", () => Do(Cheat.VipFilmIn, "VIP film put in the crank projector")));
-            Row(("VIP served (skip)", () => Do(Cheat.VipServe, "VIP served: Map Rules 2 + 1 start")),
+            Row(("VIP served (skip)", () => Do(Cheat.VipServe, "VIP served: hidden things start")),
                 ("VIP time out (fail)", () => Do(Cheat.VipFail, "VIP failed: jumpscare + half sanity")));
-            GUILayout.Label("  Map Rule 2: lights out + flashlight hunter");
-            Row(("Hunter: START", () => Do(Cheat.HunterStart, "Lights out, hunter walks")),
-                ("Hunter: END", () => Do(Cheat.HunterEnd, "Hunt over, lights back")));
+            GUILayout.Label("  Map Rule 2: security guard (01:30 / 02:30 / 03:30, 30 min, lights out)");
+            Row(("Guard: START", () => Do(Cheat.HunterStart, "Lights out, guard walks 30 min")),
+                ("Guard: END", () => Do(Cheat.HunterEnd, "Patrol over, lights back")));
             GUILayout.Label("  Map Rule 1: hidden things");
             Row(("Hidden things: START", () => Do(Cheat.ForeignStart, "New hidden things")),
                 ("All get in (pests)", () => Do(Cheat.ForeignAllIn, "Every hidden thing got in")));
@@ -705,6 +718,83 @@ public sealed class DevCheatPanel : MonoBehaviour
         if (k.leftCtrlKey.isPressed) move -= Vector3.up;
         float speed = k.leftShiftKey.isPressed ? 18f : 6f;
         noclipBody.transform.position += move.normalized * speed * Time.unscaledDeltaTime;
+    }
+
+    // ---- 4 Dec: Warp ------------------------------------------------------------------------------
+
+    private readonly System.Collections.Generic.List<(string name, Vector3 at)> warps = new System.Collections.Generic.List<(string, Vector3)>();
+    private float warpsBuiltAt = -99f;
+
+    private void WarpButtons()
+    {
+        if (Time.unscaledTime - warpsBuiltAt > 5f) BuildWarps();
+        if (warps.Count == 0) { GUILayout.Label("  No zones in this scene."); return; }
+        for (int i = 0; i < warps.Count; i += 2)
+        {
+            (string name, Vector3 at) a = warps[i];
+            (string label, System.Action action) left = (a.name, () => WarpTo(a.name, a.at));
+            (string label, System.Action action) right = ("", null);
+            if (i + 1 < warps.Count)
+            {
+                (string name, Vector3 at) b = warps[i + 1];
+                right = (b.name, () => WarpTo(b.name, b.at));
+            }
+            Row(left, right);
+        }
+    }
+
+    /// <summary>Every zone box (RuleZone), the Building Lights rooms not inside one, the counters and the exits.</summary>
+    private void BuildWarps()
+    {
+        warpsBuiltAt = Time.unscaledTime;
+        warps.Clear();
+        foreach (RuleZone zone in RuleZone.All)
+            if (zone != null) AddWarp(zone.ZoneName, zone.Box.center);
+        BuildingLightManager lights = BuildingLightManager.Instance;
+        if (lights != null)
+            foreach (BuildingLightManager.LightZone z in lights.Zones)
+            {
+                if (z == null || string.IsNullOrWhiteSpace(z.zoneId) || z.areaSize.x <= 0f || z.areaSize.z <= 0f) continue;
+                if (RuleZone.At(z.areaCenter) != null) continue; // already a zone box above
+                AddWarp(z.zoneId, z.areaCenter);
+            }
+        TicketMinigame ticket = FindAnyObjectByType<TicketMinigame>();
+        if (ticket != null && ticket.GhostFavorDestination != null) AddWarp("Ticket counter", ticket.GhostFavorDestination.position);
+        PopcornMinigameBootstrap food = FindAnyObjectByType<PopcornMinigameBootstrap>();
+        var route = new System.Collections.Generic.List<Vector3>();
+        if (food != null && food.ServerRoute(route) && route.Count > 0) AddWarp("Food counter", route[0]);
+        // 4 Dec fix: no exit buttons (the exit points stand outside / above the doors: you landed on the roof).
+        warps.Sort((x, y) => string.CompareOrdinal(x.name, y.name));
+    }
+
+    private void AddWarp(string name, Vector3 point)
+    {
+        // 4 Dec fix: an INDOOR floor straight below the point. Before, "the nearest NavMesh point" could be
+        // the roof, so some buttons put you on the roof. Now, from the top down, the first surface that has
+        // a ceiling above it (indoors) and room to stand (1.8 m) wins.
+        PlayerHealth me = PlayerHealth.LocalInstance;
+        RaycastHit[] hits = Physics.RaycastAll(point + Vector3.up * 0.3f, Vector3.down, 20f, ~0, QueryTriggerInteraction.Ignore);
+        System.Array.Sort(hits, (x, y) => x.distance.CompareTo(y.distance));
+        Vector3? first = null, indoor = null;
+        foreach (RaycastHit h in hits)
+        {
+            if (h.collider == null || (me != null && h.collider.transform.IsChildOf(me.transform))) continue;
+            if (first == null) first = h.point;
+            bool roof = Physics.Raycast(h.point + Vector3.up * 0.05f, Vector3.up, out RaycastHit above, 12f, ~0, QueryTriggerInteraction.Ignore);
+            if (roof && above.distance >= 1.8f) { indoor = h.point; break; }
+        }
+        point = indoor ?? first ?? point;
+        warps.Add((string.IsNullOrEmpty(name) ? "Zone" : name, point + Vector3.up * 0.15f));
+    }
+
+    private void WarpTo(string name, Vector3 target)
+    {
+        PlayerHealth me = PlayerHealth.LocalInstance;
+        if (me == null) { Done("No body to move (spectating?)"); return; }
+        Rigidbody body = me.GetComponent<Rigidbody>();
+        if (body != null) { body.linearVelocity = Vector3.zero; body.position = target; }
+        me.transform.position = target;  // owner-authoritative movement: the NetworkTransform sends it
+        Done("Warped to " + name);
     }
 
     private void TeleportToGhost()

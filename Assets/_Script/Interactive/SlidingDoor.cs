@@ -43,8 +43,72 @@ public sealed class SlidingDoor : InteractableBase
     [SerializeField, Min(0f)] private float rattleDistance = 0.035f;
     [SerializeField, Min(0.1f)] private float rattleSeconds = 0.55f;
 
+    // 4 Dec (Mr.k): may a human customer NPC open this door by itself?
+    //   Auto  = yes for the screen room doors ("CinemaScreenRoomDoor..." in the name) when not locked.
+    //   Opens = yes.  Never = no (e.g. the zone door: the customer asks a player to open it).
+    // Ghost customers walk through every door.
+    public enum NpcAccess { Auto = 0, Opens = 1, Never = 2 }
+    [Header("Customers (4 Dec)")]
+    [Tooltip("Auto = screen room doors (name has \"CinemaScreenRoomDoor\") open for customers, other doors do not. Locked doors never open.")]
+    [SerializeField] private NpcAccess npcAccess = NpcAccess.Auto;
+
     [SyncVar(hook = nameof(OnOpenChanged))] private bool isOpen;
     private float rattleUntil = -1f;
+
+    /// <summary>4 Dec: every sliding door in the scene (customers check the doors on their way).</summary>
+    public static readonly System.Collections.Generic.List<SlidingDoor> All = new System.Collections.Generic.List<SlidingDoor>();
+    /// <summary>4 Dec: the space the SHUT door fills (world box of its leaves).</summary>
+    public Bounds ClosedBounds { get; private set; }
+    /// <summary>4 Dec: a human customer may open it (see NpcAccess). Never when locked.</summary>
+    public bool NpcCanOpen => !locked && (npcAccess == NpcAccess.Opens ||
+        (npcAccess == NpcAccess.Auto && name.IndexOf("CinemaScreenRoomDoor", StringComparison.OrdinalIgnoreCase) >= 0));
+
+    [UnityEngine.RuntimeInitializeOnLoadMethod(UnityEngine.RuntimeInitializeLoadType.SubsystemRegistration)]
+    private static void ResetAll() => All.Clear();
+
+    private void OnEnable() { if (!All.Contains(this)) All.Add(this); }
+    private void OnDisable() => All.Remove(this);
+
+    private void MeasureClosed()
+    {
+        bool any = false;
+        Bounds b = new Bounds(transform.position, Vector3.zero);
+        foreach (Part p in parts)
+        {
+            if (p == null || p.part == null) continue;
+            foreach (Renderer r in p.part.GetComponentsInChildren<Renderer>(true))
+            {
+                if (!any) { b = r.bounds; any = true; }
+                else b.Encapsulate(r.bounds);
+            }
+        }
+        ClosedBounds = b;
+    }
+
+    // 4 Dec: a LOCKED door is a wall for NPC paths (a NavMesh hole while locked), so customers go another
+    // way instead of waiting at a door nobody can open. Unlocked doors leave the NavMesh alone.
+    private UnityEngine.AI.NavMeshObstacle lockBlock;
+
+    private void UpdateLockBlock()
+    {
+        if (lockBlock == null)
+        {
+            if (!locked) return;
+            var go = new GameObject("NavMesh Block (locked door)");
+            go.transform.SetParent(transform, false);
+            go.transform.SetPositionAndRotation(ClosedBounds.center, Quaternion.identity);
+            lockBlock = go.AddComponent<UnityEngine.AI.NavMeshObstacle>();
+            lockBlock.shape = UnityEngine.AI.NavMeshObstacleShape.Box;
+            Vector3 size = ClosedBounds.size;
+            Vector3 scale = go.transform.lossyScale;
+            lockBlock.size = new Vector3(Mathf.Max(size.x, 0.3f) / Mathf.Max(0.0001f, Mathf.Abs(scale.x)),
+                                         Mathf.Max(size.y, 0.3f) / Mathf.Max(0.0001f, Mathf.Abs(scale.y)),
+                                         Mathf.Max(size.z, 0.3f) / Mathf.Max(0.0001f, Mathf.Abs(scale.z)));
+            lockBlock.carving = true;
+            lockBlock.carveOnlyStationary = false;
+        }
+        if (lockBlock.enabled != locked) lockBlock.enabled = locked;
+    }
 
     private float open01;      // 0 = shut, 1 = open (local, animated)
     private float target01;
@@ -58,6 +122,7 @@ public sealed class SlidingDoor : InteractableBase
         base.Awake();
         CacheOpenPositions();
         Apply(0f);
+        MeasureClosed(); // 4 Dec
     }
 
     public override void OnStartClient()
@@ -119,6 +184,7 @@ public sealed class SlidingDoor : InteractableBase
 
     private void Update()
     {
+        UpdateLockBlock(); // 4 Dec
         if (rattleUntil > 0f) { Rattle(); return; }
         if (Mathf.Approximately(open01, target01)) return;
         open01 = Mathf.MoveTowards(open01, target01, Time.deltaTime / slideSeconds);

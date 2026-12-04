@@ -218,7 +218,7 @@ public sealed class SanityEffects : MonoBehaviour
         return "SANITY " + Mathf.CeilToInt(sanity.Value)
             + (sanity.IsChanting ? (sanity.BlocksGain ? "   chanting (cannot recover now)" : "   chanting...") : "")
             + (!sanity.IsChanting && sanity.BlocksGain ? "   cannot recover" : "")
-            + (!sanity.IsChanting && !sanity.BlocksGain && sanity.Value < PlayerSanity.Max && sanity.InPlay ? $"   [{Keybinds.KeyName(GameAction.Chant)}] chant" : "");
+            + (!sanity.IsChanting && !sanity.BlocksGain && sanity.Value < PlayerSanity.Max && sanity.InPlay ? $"   [{Keybinds.KeyName(GameAction.Chant)}] chant (stand still)" : "");
     }
 
     // ---- UI (built in code) ------------------------------------------------------

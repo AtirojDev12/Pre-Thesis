@@ -269,6 +269,7 @@ public sealed class PlayerSanity : NetworkBehaviour
             zeroTimer = 0f;
             return;
         }
+        if (MatchDirector.WorldPaused) return; // 4 Dec: the VIP is here: sanity neither drops nor rises
 
         SanitySettings s = Settings;
         float difficulty = MatchDirector.Instance != null ? MatchDirector.Instance.SanityDrainMultiplier : 1f;
@@ -283,7 +284,9 @@ public sealed class PlayerSanity : NetworkBehaviour
         }
 
         // Drain 2: alone in the dark for too long.
-        bool dark = BuildingLightManager.Instance != null && !BuildingLightManager.LightsOn;
+        // 4 Dec: the 03:00 blackout counts too (dark where I stand, outside the Staff room / Ticket zone).
+        BuildingLightManager power = BuildingLightManager.Instance;
+        bool dark = power != null && (!BuildingLightManager.LightsOn || (power.Blackout && !power.LightsOnAt(position)));
         if (dark && !TeammateWithin(s.aloneRadius, false))
         {
             darkAloneTimer += dt;
@@ -482,6 +485,38 @@ public sealed class PlayerSanity : NetworkBehaviour
     private float useTimer;
     private PlayerSanity feedTarget;
 
+    // ---- 4 Dec: chant only when still -----------------------------------------------------------
+
+    private Vector3 stillLastPos;
+    private bool stillHavePos;
+    private float stillSpeed;
+
+    /// <summary>Owner: not moving (no move keys, body nearly still; crouching still is fine).</summary>
+    private bool OwnerStill()
+    {
+        Vector3 p = transform.position;
+        float dt = Mathf.Max(0.0001f, Time.deltaTime);
+        Vector3 d = stillHavePos ? p - stillLastPos : Vector3.zero;
+        stillLastPos = p;
+        stillHavePos = true;
+        float flat = new Vector2(d.x, d.z).magnitude / dt;
+        float up = Mathf.Abs(d.y) / dt;
+        // Smoothed, so one jittery frame does not cut the chant.
+        stillSpeed = Mathf.Lerp(stillSpeed, Mathf.Max(flat, up * 0.5f), 1f - Mathf.Exp(-12f * dt));
+        bool keys = Keybinds.IsPressed(GameAction.MoveForward) || Keybinds.IsPressed(GameAction.MoveBack) ||
+                    Keybinds.IsPressed(GameAction.MoveLeft) || Keybinds.IsPressed(GameAction.MoveRight) ||
+                    Keybinds.IsPressed(GameAction.Sprint);
+        return !keys && stillSpeed <= Settings.chantMaxMoveSpeed;
+    }
+
+    /// <summary>Owner: doing something else (E, eating / feeding, throwing, a syringe, the map, the walkie, cranking).</summary>
+    private bool OwnerBusy() =>
+        UseProgress > 0f ||
+        Keybinds.IsPressed(GameAction.Interact) || Keybinds.IsPressed(GameAction.EatSnack) ||
+        Keybinds.IsPressed(GameAction.FeedFriend) || Keybinds.IsPressed(GameAction.ThrowOrDrop) ||
+        Keybinds.IsPressed(GameAction.UseSyringe) || Keybinds.IsPressed(GameAction.ReadMap) ||
+        Keybinds.IsPressed(GameAction.WalkieTalk) || Keybinds.IsPressed(GameAction.FlashlightCrank);
+
     private void OwnerTick()
     {
         if (ownCamera == null) ownCamera = GetComponentInChildren<Camera>();
@@ -504,7 +539,10 @@ public sealed class PlayerSanity : NetworkBehaviour
 
         bool canAct = inPlay && !GameplayInput.Blocked && Cursor.lockState == CursorLockMode.Locked;
         // Chant: hold the key (20 Oct: Settings > Controls, default C; was H).
-        bool chant = canAct && Keybinds.IsPressed(GameAction.Chant);
+        // 4 Dec 2026 (Mr.k): only while standing still (crouching still is fine) and doing nothing else.
+        // Your hands do not matter. Moving, or any other action, stops the chant at once.
+        bool still = OwnerStill(); // every frame (it measures movement between frames)
+        bool chant = canAct && still && Keybinds.IsPressed(GameAction.Chant) && !OwnerBusy();
         if (chant != wantChant)
         {
             wantChant = chant;

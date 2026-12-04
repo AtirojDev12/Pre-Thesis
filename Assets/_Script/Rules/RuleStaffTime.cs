@@ -321,6 +321,22 @@ public sealed class RuleStaffTime : ZoneRuleBase
         return null;
     }
 
+    /// <summary>
+    /// 4 Dec: a seat a shadow can sit on (players must be able to take it). Customers never sit there.
+    /// </summary>
+    public static bool IsShadowSeat(int seatIndex)
+    {
+        SeatSystem seats = SeatSystem.Instance;
+        if (seats == null || seatIndex < 0) return false;
+        foreach (ZoneRuleBase rule in All)
+        {
+            if (!(rule is RuleStaffTime staff) || staff.shadowSpots == null) continue;
+            foreach (Transform spot in staff.shadowSpots)
+                if (spot != null && seats.NearestSeat(spot.position, 1.2f, true) == seatIndex) return true;
+        }
+        return false;
+    }
+
     private bool HasSpot => shadowSpots != null && spot >= 0 && spot < shadowSpots.Length && shadowSpots[spot] != null;
 
     private PlayerHealth SitterBody()

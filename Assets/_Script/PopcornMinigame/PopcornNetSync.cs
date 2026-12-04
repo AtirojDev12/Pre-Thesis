@@ -344,9 +344,25 @@ public partial class PopcornNetSync : NetworkBehaviour
     {
         if (!HasAuthority || currentOrder.waiting) return;
 
-        PopcornCustomerType type = Random.value < 0.5f ? PopcornCustomerType.Human : PopcornCustomerType.Ghost;
+        // 4 Dec: after the VIP has come only ghost customers walk in.
+        bool ghostOnly = MapRuleVip.HumansGone;
+        PopcornCustomerType type = ghostOnly || Random.value >= 0.5f ? PopcornCustomerType.Ghost : PopcornCustomerType.Human;
 
-        currentOrder = orderDirector.NextFood(++nextOrderId, type, twoItemOrderChance);
+        // 4 Dec: the first customer in the line (CustomerJourney) steps up to the counter.
+        // Hold = nobody there yet (the counter waits). Fresh = no lines in this scene: the old way.
+        CustomerJourney.Next next = CustomerJourney.ServerNext(CustomerJourney.Counter.Food, out CustomerJourney.Visitor visitor);
+        if (next == CustomerJourney.Next.Hold) return;
+        bool fromLine = next == CustomerJourney.Next.Visitor;
+        if (fromLine) type = visitor.ghost ? PopcornCustomerType.Ghost : PopcornCustomerType.Human;
+
+        PopcornOrderState order = orderDirector.NextFood(++nextOrderId, type, twoItemOrderChance, ghostOnly, fromLine);
+        if (fromLine)
+        {
+            order.journey = visitor.id;
+            order.lookSeed = visitor.seed;
+            order.atCounter = true;
+        }
+        currentOrder = order;
 
         // Hooks do not fire on the machine that made the change, so the host
         // raises its own event or the host's screens would sit on stale text.
@@ -354,12 +370,14 @@ public partial class PopcornNetSync : NetworkBehaviour
     }
 
     /// <summary>SERVER ONLY. The counter is empty again.</summary>
-    public void ServerClearCustomer()
+    /// <param name="handedOff">4 Dec: a CustomerJourney walker took the customer over (it vanishes at once).</param>
+    public void ServerClearCustomer(bool handedOff = false)
     {
         if (!HasAuthority) return;
 
         PopcornOrderState order = currentOrder;
         order.waiting = false;
+        order.handedOff = handedOff;
         currentOrder = order;
         OrderChanged?.Invoke();
     }
@@ -458,7 +476,11 @@ public partial class PopcornNetSync : NetworkBehaviour
         // Sent after the seller's feedback, and only for a fully resolved order.
         if (NetworkMode.IsOffline) PlayOrderResult(correct);
         else RpcOrderResult(correct);
-        ServerClearCustomer();
+        // 4 Dec: the customer goes on to the ticket counter's line (or, after both counters, to its seat).
+        bool handedOff = CustomerJourney.ServerLeave(CustomerJourney.Counter.Food, currentOrder.journey,
+            currentOrder.customerType == PopcornCustomerType.Ghost, currentOrder.Seed,
+            customer.transform.position, customer.transform.eulerAngles.y);
+        ServerClearCustomer(handedOff);
     }
 
     [ClientRpc]

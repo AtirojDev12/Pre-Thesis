@@ -21,6 +21,10 @@ using UnityEngine.UI;
 ///   "Model Slots": one entry per 3D model prefab the players see (items, rule props). The UI Hub
 ///                lists them under "3D models" (17 Nov).
 ///
+///   "Progression Bar" (4 Dec, asked by Nonnapat): ONE object for every progression popup:
+///                Status (VIP timer, security guard, hidden things) + Message (the old red
+///                "Rule Toast"). See ProgressionBar.
+///
 ///   Tools > Pre-Thesis > UI > GAME HUD: Keep One Copy (Lobby Only)   (17 Nov)
 ///   There is ONE GAME HUD in the project: in the Lobby scene. It stays alive and follows the
 ///   players into the map (PersistentHUD). The tool puts a clean copy in the Lobby (if missing)
@@ -55,7 +59,8 @@ public static class GameHudSetup
         var ids = new HashSet<string>();
         foreach (HudBar b in prefab.GetComponentsInChildren<HudBar>(true)) ids.Add(b.BarId);
         foreach (string id in BarIds) if (!ids.Contains(id)) return false;
-        return prefab.GetComponentInChildren<HotbarView>(true) != null;
+        return prefab.GetComponentInChildren<HotbarView>(true) != null
+            && prefab.GetComponentInChildren<ProgressionBar>(true) != null;
     }
 
     private static readonly string[] BarIds =
@@ -86,6 +91,7 @@ public static class GameHudSetup
             Transform root = scope.prefabContentsRoot.transform;
             AddBars(root, log);
             AddHotbar(root, log);
+            AddProgressionBar(root, log);
             AddModelSlots(root, log);
         }
         RemoveOldSkins(log);
@@ -97,6 +103,7 @@ public static class GameHudSetup
             "\nOpen the GAME HUD prefab (or the UI Hub) to restyle them:\n" +
             "- A bar: replace the Frame picture and the Fill picture on their own.\n" +
             "- The hotbar: slots, texts, and the Item Icons list.\n" +
+            "- Progression Bar: the Status lines (VIP, guard, hidden things) and the Message text.\n" +
             "The game switches these parts on and off itself.", "OK");
     }
 
@@ -404,6 +411,24 @@ public static class GameHudSetup
         AddSortedCanvas(bar.gameObject, 50);
         bar.gameObject.AddComponent<HotbarView>().EditorSetup(slots, hint, voice, ids);
         log.AppendLine($"+ Hotbar ({count} slots, hint, voice status, Item Icons list with {ids.Count} item(s))");
+    }
+
+    // ---- Progression Bar (4 Dec) -----------------------------------------------------------------
+
+    /// <summary>"Progression Bar": Status + Message texts, same look and place as the code-made one.</summary>
+    private static void AddProgressionBar(Transform root, StringBuilder log)
+    {
+        if (root.GetComponentInChildren<ProgressionBar>(true) != null) return;
+        RectTransform bar = Rect(root, ProgressionBar.ObjectName);
+        Stretch(bar);
+        TMP_Text status = ProgressionBar.MakeStatus(bar);
+        TMP_Text message = ProgressionBar.MakeMessage(bar, out CanvasGroup fade);
+        status.text = "VIP  1:30\n<size=70%>Example status line (the game writes these)</size>";
+        message.text = "Example message (the game writes these)";
+        fade.alpha = 1f; // visible in the prefab so it is easy to restyle; the game hides it at start
+        AddSortedCanvas(bar.gameObject, 52);
+        bar.gameObject.AddComponent<ProgressionBar>().EditorSetup(status, message, fade, 52);
+        log.AppendLine("+ Progression Bar (Status + Message: VIP / guard / hidden things timers and the red messages)");
     }
 
     // ---- 3D models (17 Nov) --------------------------------------------------------------------

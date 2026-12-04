@@ -47,10 +47,30 @@ public sealed class BuildingLightManager : NetworkBehaviour
     private readonly Dictionary<string, bool> offlineZoneStates = new Dictionary<string, bool>();
 
     public static BuildingLightManager Instance { get; private set; }
-    public static bool LightsOn => Instance == null || Instance.lightsOn;
+    /// <summary>Building power is on (not switched off, not cut by a Map Rule).</summary>
+    public static bool LightsOn => Instance == null || (Instance.lightsOn && !Instance.powerCut);
 
     [SyncVar(hook = nameof(OnLightsChanged))]
     [SerializeField] private bool lightsOn = true;
+
+    // 4 Dec 2026 (Mr.k): two Map Rule switches on top of the normal power.
+    //   powerCut : the security guard roams = EVERY light is out. Flickers of other systems
+    //              (GhostManager, GhostFavorTimer) can no longer switch the lights back on.
+    //   blackout : from 03:00 (VIP arrives) = only the HALLWAYS go dark (4 Dec, Mr.k): every room
+    //              (a light zone above) keeps its light, so players can still see if a room's switch
+    //              is on or off. Lights in no zone = hallways = off.
+    [Header("03:00 blackout (4 Dec)")]
+    [Tooltip("ON = every light zone (every room + the Ticket zone) keeps its light; only lamps in no zone (hallways) go dark. OFF = only the zones listed below keep their light.")]
+    [SerializeField] private bool blackoutKeepsAllRooms = true;
+    [Tooltip("Used only when 'Blackout Keeps All Rooms' is OFF: zone IDs that keep their light.")]
+    [SerializeField] private string[] blackoutKeepZones = { "StaffRoom", "TicketAndPopcorn" };
+    [SyncVar(hook = nameof(OnLightsChanged))] private bool powerCut;
+    [SyncVar(hook = nameof(OnLightsChanged))] private bool blackout;
+
+    /// <summary>The 03:00 blackout is on (only the kept zones have light).</summary>
+    public bool Blackout => blackout;
+    /// <summary>A Map Rule holds all power off (security guard).</summary>
+    public bool PowerCut => powerCut;
 
     private readonly Dictionary<Light, bool> lamps = new Dictionary<Light, bool>();
     private readonly List<Light> found = new List<Light>();
@@ -101,6 +121,48 @@ public sealed class BuildingLightManager : NetworkBehaviour
         return true;
     }
 
+    /// <summary>This zone keeps its light in the 03:00 blackout.</summary>
+    public bool KeepsLightInBlackout(string zoneId)
+    {
+        if (string.IsNullOrWhiteSpace(zoneId)) return false;
+        if (blackoutKeepsAllRooms) return HasZone(zoneId); // 4 Dec: every room keeps its light
+        if (blackoutKeepZones == null) return false;
+        foreach (string keep in blackoutKeepZones)
+            if (keep == zoneId) return true;
+        return false;
+    }
+
+    /// <summary>Power reaches this zone: building on, no Map Rule cut, not dark in the blackout.</summary>
+    public bool ZonePowered(string zoneId) => LightsOn && (!blackout || KeepsLightInBlackout(zoneId));
+
+    /// <summary>In the blackout only lamps of a kept zone have power.</summary>
+    private bool BlackoutAllows(Light lamp)
+    {
+        if (!blackout) return true;
+        if (zones == null) return false;
+        foreach (LightZone zone in zones)
+            if (zone != null && KeepsLightInBlackout(zone.zoneId) && zone.Contains(lamp)) return true;
+        return false;
+    }
+
+    /// <summary>SERVER. 4 Dec: the security guard cuts (true) / gives back (false) all power.</summary>
+    public bool SetPowerCut(bool on)
+    {
+        if (!NetworkMode.HasServerAuthority(this) || powerCut == on) return false;
+        powerCut = on;
+        RefreshLights();
+        return true;
+    }
+
+    /// <summary>SERVER. 4 Dec: the 03:00 blackout on / off.</summary>
+    public bool SetBlackout(bool on)
+    {
+        if (!NetworkMode.HasServerAuthority(this) || blackout == on) return false;
+        blackout = on;
+        RefreshLights();
+        return true;
+    }
+
     private bool ZoneAllows(Light lamp)
     {
         if (zones == null) return true;
@@ -113,7 +175,7 @@ public sealed class BuildingLightManager : NetworkBehaviour
     /// <summary>Effective power at a player's position. Smaller rooms take precedence in overlaps.</summary>
     public bool LightsOnAt(Vector3 position)
     {
-        if (!lightsOn) return false;
+        if (!lightsOn || powerCut) return false;
         LightZone selected = null;
         float smallest = float.PositiveInfinity;
         if (zones != null)
@@ -125,6 +187,7 @@ public sealed class BuildingLightManager : NetworkBehaviour
                 selected = zone;
                 smallest = volume;
             }
+        if (blackout && (selected == null || !KeepsLightInBlackout(selected.zoneId))) return false; // 4 Dec
         return selected == null || ZoneLightsOn(selected.zoneId);
     }
 
@@ -191,7 +254,7 @@ public sealed class BuildingLightManager : NetworkBehaviour
             {
                 if (!IsBuildingLight(lamp)) continue;
                 if (!lamps.ContainsKey(lamp)) lamps.Add(lamp, lamp.enabled);
-                lamp.enabled = lightsOn && ZoneAllows(lamp) && lamps[lamp];
+                lamp.enabled = lightsOn && !powerCut && BlackoutAllows(lamp) && ZoneAllows(lamp) && lamps[lamp];
             }
         }
     }

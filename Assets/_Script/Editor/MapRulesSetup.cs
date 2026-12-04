@@ -12,7 +12,8 @@ using UnityEngine.SceneManagement;
 ///     - "Map Rules" scene object (NetworkIdentity) with: FilmGhostEvent, ToiletGhostEvent,
 ///       MapRuleVip, MapRuleHunter, MapRuleForeign.
 ///     - Walkers (MapWalker, hidden until used, NPC ghost model at runtime):
-///       FilmGhost x1, ToiletGhostF x1, ToiletGhostM x1, VIP x1, Hunter x1, Foreign x6.
+///       FilmGhost x1, ToiletGhostF x1, ToiletGhostM x1, VIP x1, Hunter x1, Foreign x6,
+///       Customer x20 (4 Dec: CustomerJourney, lines at the counters -> other counter -> seat).
 ///     - VIP entrance (first exit door) and VIP seat (ghost room, back row, middle).
 ///     - 23 Nov: every chair cushion becomes a CinemaSeat (E = sit, SPACE = stand up, folds open);
 ///       the audience ghosts, the VIP and the Staff Time shadow are put on real seats.
@@ -45,6 +46,7 @@ public static partial class MapRulesSetup
         (MapRuleVip.Role, 1),
         (MapRuleHunter.Role, 1),
         (MapRuleForeign.Role, 6),
+        (CustomerJourney.Role, 20), // 4 Dec: customers in the counter lines, between the counters and in the seats
     };
 
     [MenuItem("Tools/Pre-Thesis/One Step/Map Rules (Cinema)", false, 130)]

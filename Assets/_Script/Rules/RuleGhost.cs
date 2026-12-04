@@ -170,6 +170,11 @@ public sealed class RuleGhost : NetworkBehaviour
     {
         MatchDirector match = MatchDirector.Instance;
         bool roundOver = match != null && !match.RoundRunning;
+        if (!roundOver && MatchDirector.WorldPaused) // 4 Dec: the VIP is here: it waits, its time too
+        {
+            if (until < double.MaxValue) until += Time.deltaTime;
+            return;
+        }
         if (roundOver || Now >= until || (untilHour >= 0 && CurrentHour() >= untilHour)) { ServerHide(); return; }
 
         PlayerHealth chase = PickTarget();

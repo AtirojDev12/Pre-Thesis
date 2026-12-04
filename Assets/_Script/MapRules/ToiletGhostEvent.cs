@@ -25,6 +25,7 @@ public sealed class ToiletGhostEvent : MapEventBase
     private void Update()
     {
         if (!IsServerSide) return;
+        if (MatchDirector.WorldPaused) { nextLine += Time.deltaTime; return; } // 4 Dec: the VIP is here
         bool due = NightRunning && (FindDirty() || DevForced);
         if (due && female == null && male == null) Begin();
         else if (!due && (female != null || male != null)) End();

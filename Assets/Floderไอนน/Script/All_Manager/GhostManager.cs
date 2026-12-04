@@ -76,6 +76,7 @@ public class GhostManager : NetworkBehaviour, IDevGhostSource
         if (isGhostActive || isSequenceRunning) return;
         // 17 Nov (Mr.k, Task 8): no ghost before 00:00 (pre-shift). The timer starts at 00:00.
         if (MatchDirector.Instance != null && !MatchDirector.Instance.RoundRunning) return;
+        if (MatchDirector.WorldPaused) return; // 4 Dec (Mr.k): the VIP is here: the spawn timer waits
 
         timer += Time.deltaTime;
 
@@ -181,7 +182,13 @@ public class GhostManager : NetworkBehaviour, IDevGhostSource
             waited += Time.deltaTime;
             yield return null;
         }
-        yield return new WaitForSeconds(ghostLifeSeconds);
+        // 4 Dec (Mr.k): the VIP stops everything: its life time does not count meanwhile.
+        float life = 0f;
+        while (life < ghostLifeSeconds)
+        {
+            if (!MatchDirector.WorldPaused) life += Time.deltaTime;
+            yield return null;
+        }
         despawnRoutine = null;
         DespawnGhost();
     }

@@ -10,6 +10,8 @@ public sealed class LightSwitchInteractable : InteractableBase
     [Header("Controlled zone")]
     [Tooltip("Zone ID configured on Building Lights. Empty preserves a legacy whole-building switch.")]
     [SerializeField] private string zoneId = "";
+    /// <summary>4 Dec: the Building Lights zone this switch controls (empty = the whole building).</summary>
+    public string ZoneId => zoneId;
     private bool IsOn => BuildingLightManager.Instance == null ||
         (string.IsNullOrWhiteSpace(zoneId) ? BuildingLightManager.LightsOn : BuildingLightManager.Instance.ZoneLightsOn(zoneId));
     [Header("Switch appearance")]

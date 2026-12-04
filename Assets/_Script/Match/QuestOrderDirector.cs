@@ -89,8 +89,12 @@ public sealed class QuestOrderDirector
         return selected;
     }
 
-    public PopcornOrderState NextFood(uint id, PopcornCustomerType type, float doubleChance = 0.3f)
+    /// <param name="ghostOnly">4 Dec: the VIP has come: only ghost customers (human-only targets are skipped).</param>
+    /// <param name="lockType">4 Dec: the customer already exists (came from the ticket counter): keep its type.</param>
+    public PopcornOrderState NextFood(uint id, PopcornCustomerType type, float doubleChance = 0.3f, bool ghostOnly = false, bool lockType = false)
     {
+        if (ghostOnly && !lockType) type = PopcornCustomerType.Ghost;
+        int onlyCustomer = lockType ? (type == PopcornCustomerType.Ghost ? 1 : 0) : -1;
         var open = OpenTargets(0);
         RefreshFinal(open);
         advanced = false;
@@ -102,8 +106,9 @@ public sealed class QuestOrderDirector
             ZoneTask target = Oldest(open);
             int matches = 0;
             for (int i = 0; i < 7; i++)
-                for (int customer = 0; customer < 2; customer++)
+                for (int customer = ghostOnly ? 1 : 0; customer < 2; customer++)
                 {
+                    if (onlyCustomer >= 0 && customer != onlyCustomer) continue; // 4 Dec
                     PopcornFlavor flavor = PopcornRecipe.OrderAt(i);
                     if (!target.Matches(PopcornRecipe.IsDrink(flavor) ? ZoneTaskKind.Water : ZoneTaskKind.Popcorn,
                         flavor, -1, customer == 1) || Random.Range(0, ++matches) != 0) continue;
@@ -131,7 +136,9 @@ public sealed class QuestOrderDirector
     private static bool FoodMatches(ZoneTask task, PopcornFlavor flavor, bool ghost) =>
         task.Matches(PopcornRecipe.IsDrink(flavor) ? ZoneTaskKind.Water : ZoneTaskKind.Popcorn, flavor, -1, ghost);
 
-    public void NextTicket(int movieCount, ref int movie, ref bool ghost)
+    /// <param name="ghostOnly">4 Dec: the VIP has come: only ghost customers.</param>
+    /// <param name="lockGhost">4 Dec: the customer already exists (came from the food counter): keep ghost / human.</param>
+    public void NextTicket(int movieCount, ref int movie, ref bool ghost, bool ghostOnly = false, bool lockGhost = false)
     {
         var open = OpenTargets(movieCount);
         RefreshFinal(open);
@@ -141,8 +148,9 @@ public sealed class QuestOrderDirector
         {
             ZoneTask target = Oldest(open);
             movie = target.movie == 0 ? Random.Range(0, movieCount) : target.movie - 1;
-            if (target.customer != ZoneTaskCustomer.Any) ghost = target.customer == ZoneTaskCustomer.Ghost;
+            if (target.customer != ZoneTaskCustomer.Any && !lockGhost) ghost = target.customer == ZoneTaskCustomer.Ghost;
         }
+        if (ghostOnly && !lockGhost) ghost = true;
         sequence++;
         foreach (Target target in open)
             if (target.task.Matches(ZoneTaskKind.Ticket, PopcornFlavor.None, movie, ghost))

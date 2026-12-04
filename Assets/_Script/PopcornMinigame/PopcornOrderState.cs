@@ -11,6 +11,16 @@ public struct PopcornOrderState
     public byte delivered;
     public bool waiting;
     public bool chooseAny;
+    // 4 Dec (CustomerJourney): the same customer keeps its NPC model at both counters.
+    /// <summary>NPC model seed (0 = the order id).</summary>
+    public uint lookSeed;
+    /// <summary>SERVER bookkeeping: CustomerJourney id (0 = came in from outside).</summary>
+    public uint journey;
+    /// <summary>The customer came up from the line: it starts AT the counter (no walk in).</summary>
+    public bool atCounter;
+    /// <summary>Set when the order ends: a walker took the customer over, so it vanishes at once (no walk out).</summary>
+    public bool handedOff;
+    public uint Seed => lookSeed != 0 ? lookSeed : id;
     public int Count => second == PopcornFlavor.None ? 1 : 2;
     public int DeliveredCount => ((delivered & 1) != 0 ? 1 : 0) + ((delivered & 2) != 0 ? 1 : 0);
     public bool Complete => DeliveredCount >= Count;

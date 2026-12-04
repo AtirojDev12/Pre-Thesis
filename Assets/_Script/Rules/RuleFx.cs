@@ -20,9 +20,6 @@ public sealed class RuleFx : MonoBehaviour
     private static RuleFx instance;
     private GameObject jumpscareUI;
     private Coroutine hideJumpscare;
-    private TMP_Text toastText;
-    private CanvasGroup toastGroup;
-    private float toastUntil;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
     private static void ResetStatics()
@@ -101,46 +98,12 @@ public sealed class RuleFx : MonoBehaviour
 
     // ---- Toast ----------------------------------------------------------------
 
-    /// <summary>LOCAL. One short line in the middle-top of the screen.</summary>
-    public static void Toast(string text, float seconds = 3f)
-    {
-        if (string.IsNullOrEmpty(text)) return;
-        RuleFx fx = Instance;
-        if (fx.toastText == null) fx.BuildToast();
-        fx.toastText.text = text;
-        fx.toastUntil = Time.unscaledTime + Mathf.Max(0.5f, seconds);
-        fx.toastGroup.alpha = 1f;
-    }
-
-    private void BuildToast()
-    {
-        var root = new GameObject("Rule Toast", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(CanvasGroup));
-        root.transform.SetParent(transform, false);
-        Canvas canvas = root.GetComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-        canvas.sortingOrder = 52;
-        CanvasScaler scaler = root.GetComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1920, 1080);
-        scaler.matchWidthOrHeight = 0.5f;
-        toastGroup = root.GetComponent<CanvasGroup>();
-        toastGroup.blocksRaycasts = false;
-        toastGroup.interactable = false;
-
-        var textGo = new GameObject("Text", typeof(RectTransform));
-        textGo.transform.SetParent(root.transform, false);
-        RectTransform rt = (RectTransform)textGo.transform;
-        rt.anchorMin = rt.anchorMax = new Vector2(0.5f, 1f);
-        rt.pivot = new Vector2(0.5f, 1f);
-        rt.anchoredPosition = new Vector2(0f, -190f);
-        rt.sizeDelta = new Vector2(1200f, 80f);
-        toastText = textGo.AddComponent<TextMeshProUGUI>();
-        toastText.fontSize = 30f;
-        toastText.alignment = TextAlignmentOptions.Center;
-        toastText.color = new Color(0.95f, 0.35f, 0.3f);
-        toastText.raycastTarget = false;
-        toastText.textWrappingMode = TextWrappingModes.Normal;
-    }
+    /// <summary>
+    /// LOCAL. One short message at the top of the screen.
+    /// 4 Dec 2026: it lives in the GAME HUD's "Progression Bar" now (Message text), under the
+    /// status lines, wraps and shrinks to fit (the old fixed 1200-wide box ran off the screen).
+    /// </summary>
+    public static void Toast(string text, float seconds = 3f) => ProgressionBar.Message(text, seconds);
 
     // ---- Animated jumpscare (27 Nov 2026) -----------------------------------------
     //
@@ -306,9 +269,6 @@ public sealed class RuleFx : MonoBehaviour
     private void Update()
     {
         if (playing != null) UpdateAnimation();
-        if (toastGroup == null || toastGroup.alpha <= 0f) return;
-        float left = toastUntil - Time.unscaledTime;
-        toastGroup.alpha = Mathf.Clamp01(left / 0.6f);
     }
 
     // ---- Looking ----------------------------------------------------------------

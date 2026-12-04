@@ -11,6 +11,9 @@ using UnityEngine;
 ///   HOTBAR item (Hotbar Token set): ghost-room film reel. Takes a hotbar slot (ItemCatalog token)
 ///     and shows only while that slot is in your hand.
 ///
+///   4 Dec 2026 (Mr.k): a HAND item goes to the LEFT hand while a hotbar item is in your (right)
+///     hand, and back to the right hand when the hotbar hand is empty. The MOP works only with both
+///     hands free of other things (no hotbar item in the hand): cleaning and hitting need both hands.
 ///   R = put it down. Mop: on the floor in front of you. Reel: back on its shelf.
 ///   Dying / going down / leaving = the same. A used reel goes back on its shelf (a new reel).
 ///   Chores ask for an item by <see cref="CarryId"/> (ZoneChoreSpot "Needs Item").
@@ -173,6 +176,28 @@ public sealed class CarryProp : InteractableBase
         return false;
     }
 
+    // ---- 4 Dec: two hands --------------------------------------------------------------------
+
+    /// <summary>Any machine: this player's hotbar hand holds something (the selected slot is not empty).</summary>
+    public static bool HotbarHandBusy(GameObject who)
+    {
+        PlayerInventory inventory = who != null ? who.GetComponent<PlayerInventory>() : null;
+        return inventory != null && !inventory.HeldSlot.IsEmpty;
+    }
+
+    /// <summary>LOCAL. The local player's hotbar hand holds something.</summary>
+    public static bool LocalHotbarHandBusy => PlayerInventory.Local != null && !PlayerInventory.Local.HeldSlot.IsEmpty;
+
+    /// <summary>LOCAL. The mop can be used now: in the hand and the other hand empty.</summary>
+    public static bool LocalMopReady => LocalHolds(Mop) && !LocalHotbarHandBusy;
+
+    /// <summary>SERVER. The mop can be used now by this player: carried and the other hand empty.</summary>
+    public static bool ServerMopReady(GameObject who) => ServerHeld(who, Mop) != null && !HotbarHandBusy(who);
+
+    /// <summary>LOCAL. The line shown when the mop is in the hand but the other hand is busy.</summary>
+    public static string MopNeedsBothHandsLine =>
+        "The mop needs both hands: put the hotbar item away (choose an empty slot)";
+
     /// <summary>SERVER. Used by a chore (a reel went into the projector): it goes home (a new reel on the shelf).</summary>
     public void ServerConsume()
     {
@@ -302,13 +327,20 @@ public sealed class CarryProp : InteractableBase
         Show(inHand);
         if (!inHand) return;
 
+        // 4 Dec: a hand item moves to the LEFT hand while the hotbar (right) hand holds something.
+        bool left = !UsesHotbar && HotbarHandBusy(body.gameObject);
+        Vector3 fpOffset = left ? new Vector3(-firstPersonOffset.x, firstPersonOffset.y, firstPersonOffset.z) : firstPersonOffset;
+        Vector3 fpEuler = left ? new Vector3(firstPersonEuler.x, -firstPersonEuler.y, -firstPersonEuler.z) : firstPersonEuler;
+        Vector3 offset = left ? new Vector3(-carriedOffset.x, carriedOffset.y, carriedOffset.z) : carriedOffset;
+        Vector3 euler = left ? new Vector3(carriedEuler.x, -carriedEuler.y, -carriedEuler.z) : carriedEuler;
+
         Camera cam = body == PlayerHealth.LocalInstance ? RuleFx.LocalCamera() : null;
         if (cam != null)
         {
             Transform c = cam.transform;
             transform.localScale = baseScale * firstPersonScale;
-            Vector3 at = c.position + c.right * firstPersonOffset.x + c.up * firstPersonOffset.y + c.forward * firstPersonOffset.z;
-            transform.SetPositionAndRotation(at, c.rotation * Quaternion.Euler(firstPersonEuler));
+            Vector3 at = c.position + c.right * fpOffset.x + c.up * fpOffset.y + c.forward * fpOffset.z;
+            transform.SetPositionAndRotation(at, c.rotation * Quaternion.Euler(fpEuler));
             return;
         }
         transform.localScale = baseScale;
@@ -316,7 +348,7 @@ public sealed class CarryProp : InteractableBase
         Vector3 flat = Vector3.ProjectOnPlane(hold.forward, Vector3.up);
         if (flat.sqrMagnitude < 0.0001f) flat = Vector3.forward;
         Quaternion facing = Quaternion.LookRotation(flat.normalized, Vector3.up);
-        transform.SetPositionAndRotation(hold.position + facing * carriedOffset, facing * Quaternion.Euler(carriedEuler));
+        transform.SetPositionAndRotation(hold.position + facing * offset, facing * Quaternion.Euler(euler));
     }
 
     private void Show(bool show)

@@ -307,6 +307,13 @@ public class FirstPersonCamera : MonoBehaviour
 
         if (!IsLocal) return;
 
+        // 5 Dec: stood up: the body turns to where the head was looking.
+        if (seatedYaw != 0f && !SeatSystem.LocalSitting && playerBody != null)
+        {
+            playerBody.Rotate(Vector3.up * seatedYaw);
+            seatedYaw = 0f;
+        }
+
         bool isIncapacitated = playerHealth != null
             && (playerHealth.IsDowned || playerHealth.IsDead);
 
@@ -359,7 +366,13 @@ public class FirstPersonCamera : MonoBehaviour
                     wasIncapacitated = false;
                 }
 
-                playerBody.Rotate(Vector3.up * mouseX);
+                // 5 Dec (Mr.k): seated = the body stays still, the head turns (85 degrees each way).
+                if (SeatSystem.LocalSitting)
+                {
+                    float limit = MapRuleTuning.Current.seatedLookYaw;
+                    seatedYaw = Mathf.Clamp(seatedYaw + mouseX, -limit, limit);
+                }
+                else playerBody.Rotate(Vector3.up * mouseX);
             }
         }
 
@@ -412,6 +425,12 @@ public class FirstPersonCamera : MonoBehaviour
 
     private void LateUpdate()
     {
+        LateUpdateEye();
+        LateUpdateThirdPerson();
+    }
+
+    private void LateUpdateEye()
+    {
         if (!initialised || !IsLocal) return;
 
         bool incapacitated = playerHealth != null && (playerHealth.IsDowned || playerHealth.IsDead);
@@ -432,7 +451,7 @@ public class FirstPersonCamera : MonoBehaviour
         Vector3 standPosition = cameraLocalPosition + currentMotionOffset + Vector3.down * crouchCameraOffset;
         Quaternion standRotation = Quaternion.Euler(
             verticalRotation,
-            downedHorizontalRotation,
+            downedHorizontalRotation + seatedYaw, // 5 Dec: seated head turn
             0f);
 
         if (downView == DownView.Rising)
@@ -448,6 +467,78 @@ public class FirstPersonCamera : MonoBehaviour
 
         transform.localPosition = standPosition;
         transform.localRotation = standRotation;
+    }
+
+    // ---- 5 Dec (Mr.k): third-person look, like Minecraft (F5) ------------------
+    //   F5: first person -> behind you -> in front of you (looking at you) -> first person.
+    //   Your own body is shown, the first-person arms are hidden. The camera stops before walls.
+    //   Local only: nothing is sent over the network. Movement and mouse look stay the same.
+
+    public enum ViewMode { FirstPerson, Behind, Front }
+
+    /// <summary>5 Dec: head turn while seated (degrees, left -, right +). The body does not turn.</summary>
+    private float seatedYaw;
+
+    /// <summary>This player's current view (F5).</summary>
+    public ViewMode View { get; private set; }
+
+    [Header("Third-person look (F5)")]
+    [SerializeField] private float thirdPersonDistance = 3f;
+
+    private int firstPersonMask;
+    private readonly RaycastHit[] viewHits = new RaycastHit[8];
+
+    private void LateUpdateThirdPerson()
+    {
+        if (!initialised || !IsLocal || viewCamera == null) return;
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard != null && keyboard.f5Key.wasPressedThisFrame) SetView((ViewMode)(((int)View + 1) % 3));
+
+        if (View == ViewMode.FirstPerson) return;
+        Vector3 pivot = transform.position;
+        Vector3 dir = View == ViewMode.Behind ? -transform.forward : transform.forward;
+        float distance = FreeViewDistance(pivot, dir, thirdPersonDistance);
+        Quaternion look = View == ViewMode.Behind ? transform.rotation : Quaternion.LookRotation(-transform.forward, transform.up);
+        viewCamera.transform.SetPositionAndRotation(pivot + dir * distance, look);
+    }
+
+    private void SetView(ViewMode mode)
+    {
+        if (mode == View) return;
+        int bodyLayer = LayerMask.NameToLayer(PlayerBodyLayerName);
+        int armsLayer = LayerMask.NameToLayer(FirstPersonArmsLayerName);
+        if (View == ViewMode.FirstPerson) firstPersonMask = viewCamera.cullingMask; // leaving first person: remember it
+        View = mode;
+        if (mode == ViewMode.FirstPerson)
+        {
+            viewCamera.cullingMask = firstPersonMask;
+            Transform cam = viewCamera.transform;
+            if (cam != transform)
+            {
+                cam.localPosition = Vector3.zero;
+                cam.localRotation = Quaternion.identity;
+            }
+            return;
+        }
+        int mask = firstPersonMask;
+        if (bodyLayer >= 0) mask |= 1 << bodyLayer;   // see your own body
+        if (armsLayer >= 0) mask &= ~(1 << armsLayer); // no floating first-person arms
+        viewCamera.cullingMask = mask;
+    }
+
+    /// <summary>How far the camera can go before it hits a wall (your own body does not count).</summary>
+    private float FreeViewDistance(Vector3 from, Vector3 dir, float wanted)
+    {
+        Transform self = ownerIdentity != null ? ownerIdentity.transform : (playerBody != null ? playerBody.root : transform.root);
+        int count = Physics.SphereCastNonAlloc(from, 0.2f, dir, viewHits, wanted, Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+        float best = wanted;
+        for (int i = 0; i < count; i++)
+        {
+            RaycastHit hit = viewHits[i];
+            if (hit.collider == null || hit.collider.transform.IsChildOf(self)) continue;
+            if (hit.distance > 0f && hit.distance < best) best = hit.distance;
+        }
+        return Mathf.Max(0.3f, best - 0.1f);
     }
 
     // ---- Downed fall camera (28 Nov) -----------------------------------------

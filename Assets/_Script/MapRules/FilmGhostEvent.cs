@@ -60,10 +60,22 @@ public sealed class FilmGhostEvent : MapEventBase
     private void Update()
     {
         if (!IsServerSide) return;
+        if (MatchDirector.WorldPaused) { if (running) Hold(Time.deltaTime); return; } // 4 Dec: the VIP is here
         bool due = NightRunning && (FilmDue() || DevForced);
         if (due && !running) Begin();
         else if (!due && running) End();
         if (running) Tick();
+    }
+
+    /// <summary>SERVER. 4 Dec: nothing happens while the VIP is here; the timers wait too.</summary>
+    private void Hold(float dt)
+    {
+        nextOut += dt;
+        foreach (OutWalk o in walkingOut)
+        {
+            o.giveUpAt += dt;
+            o.lastMoveAt += dt;
+        }
     }
 
     private bool FilmDue()

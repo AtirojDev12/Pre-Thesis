@@ -508,6 +508,10 @@ public class PlayerMovement : NetworkBehaviour
                 Mathf.Lerp(animatedPosition.z, hipsRestLocalPosition.z, runningHipStability));
         }
 
+        // 5 Dec (Mr.k): seated = no pushing the feet to the floor (it pulled the sitting body down into
+        // the seat). SeatBottomFit puts the bottom on the cushion instead.
+        if (playerAnimator.TryGetComponent(out SitPose sitPose) && sitPose.Sitting) return;
+
         // Adjust only the visual skeleton, never the collider or camera.
         if (bodyCollider == null || !bodyCollider.enabled || leftFoot == null || rightFoot == null) return;
         float lowestSole = Mathf.Min(leftFoot.position.y - playerAnimator.leftFeetBottomHeight,
@@ -772,6 +776,18 @@ public class PlayerMovement : NetworkBehaviour
         ApplyMovement();
     }
 
+    // 4 Dec (Mr.k): a short push from outside (a human customer bumped into you). LOCAL player only.
+    private Vector3 knockback;
+    private float knockbackLeft, knockbackTotal;
+
+    /// <summary>LOCAL. Push this body flat along <paramref name="velocity"/> (m/s), fading out over <paramref name="seconds"/>.</summary>
+    public void LocalKnockback(Vector3 velocity, float seconds)
+    {
+        velocity.y = 0f;
+        knockback = velocity;
+        knockbackTotal = knockbackLeft = Mathf.Max(0.05f, seconds);
+    }
+
     private void ApplyMovement()
     {
 
@@ -797,6 +813,11 @@ public class PlayerMovement : NetworkBehaviour
             groundReleaseTime = Mathf.Max(0f, groundReleaseTime - Time.fixedDeltaTime);
         }
         wasMovementGrounded = grounded;
+        if (knockbackLeft > 0f)
+        {
+            velocity += knockback * (knockbackLeft / knockbackTotal); // 4 Dec: fades to nothing
+            knockbackLeft -= Time.fixedDeltaTime;
+        }
         rb.linearVelocity = new Vector3(velocity.x, verticalVelocity, velocity.z);
     }
 }

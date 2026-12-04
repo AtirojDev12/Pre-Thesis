@@ -156,6 +156,25 @@ public sealed class PopcornMinigameBootstrap : MonoBehaviour
 
     public float CustomerWalkSpeed => Mathf.Max(0.1f, customerWalkSpeed);
 
+    /// <summary>
+    /// 4 Dec (CustomerJourney): this counter's route BACKWARDS: wait point, approach points (last to
+    /// first), spawn point. The line stands along it; new customers appear at the last point.
+    /// </summary>
+    /// <summary>4 Dec: which way a customer at the counter faces (towards the seller).</summary>
+    public Quaternion ServerCounterFacing => customerWaitPoint != null ? customerWaitPoint.rotation : Quaternion.identity;
+
+    public bool ServerRoute(List<Vector3> points)
+    {
+        points.Clear();
+        if (customerWaitPoint == null || customerSpawnPoint == null) return false;
+        points.Add(customerWaitPoint.position);
+        if (customerApproachPath != null)
+            for (int i = customerApproachPath.Length - 1; i >= 0; i--)
+                if (customerApproachPath[i] != null) points.Add(customerApproachPath[i].position);
+        points.Add(customerSpawnPoint.position);
+        return true;
+    }
+
     private void Awake()
     {
         EnsureEventSystem();
@@ -380,15 +399,17 @@ public sealed class CounterSlot : MonoBehaviour
         // Humans and ghosts both use an NPC model (picked from the synced order id so every
         // client sees the same one, feet kept on the floor by CustomerModelVisual). Ghosts pick
         // from the GhostNPC list; with no model configured either falls back to a tinted capsule.
-        CustomerModelVisual model = CustomerModelVisual.TryCreate(customerName, spawnPosition,
-            Quaternion.identity, order.id, true, PopcornCustomer.PromptGapAboveHead, true, ghost);
+        // 4 Dec: a customer from the line starts AT the counter (it already walked up), with its own model.
+        Vector3 start = order.atCounter ? waitPosition : spawnPosition;
+        CustomerModelVisual model = CustomerModelVisual.TryCreate(customerName, start,
+            Quaternion.identity, order.Seed, true, PopcornCustomer.PromptGapAboveHead, true, ghost);
         GameObject customerObject;
         if (model != null) customerObject = model.gameObject;
         else
         {
             customerObject = GameObject.CreatePrimitive(PrimitiveType.Capsule);
             customerObject.name = customerName;
-            customerObject.transform.position = spawnPosition;
+            customerObject.transform.position = start;
             customerObject.transform.localScale = new Vector3(0.75f, 1f, 0.75f);
             CustomerAppearance.Apply(customerObject.GetComponent<Renderer>(), ghost);
         }
@@ -396,6 +417,7 @@ public sealed class CounterSlot : MonoBehaviour
         ActiveCustomer = customerObject.AddComponent<PopcornCustomer>();
         ActiveCustomer.Configure(manager, this, order, waitPosition, exitPosition);
         ActiveCustomer.ConfigureRoute(approachPath, departurePath, facing);
+        if (order.atCounter) ActiveCustomer.StartAtCounter();
         return ActiveCustomer;
     }
 
@@ -490,6 +512,7 @@ public sealed class PopcornCustomer : MonoBehaviour, IInteractable, IInteraction
     private void Update()
     {
         if (state == CustomerState.Waiting) return;
+        if (MatchDirector.WorldPaused) return; // 4 Dec: frozen while the VIP is here
 
         Vector3 target = state == CustomerState.WalkingIn ? waitPosition : exitPosition;
         Transform[] path = state == CustomerState.WalkingIn ? approachPath : departurePath;
@@ -520,6 +543,25 @@ public sealed class PopcornCustomer : MonoBehaviour, IInteractable, IInteraction
             manager.CustomerFinishedLeaving(this);
             Destroy(gameObject);
         }
+    }
+
+    /// <summary>4 Dec: it came up from the line: it stands at the counter now, ready to order.</summary>
+    public void StartAtCounter()
+    {
+        transform.SetPositionAndRotation(waitPosition, waitFacing);
+        state = CustomerState.Waiting;
+        if (model != null) model.SetWalking(false);
+        interactionCollider.enabled = true;
+        manager.CustomerReady(this);
+    }
+
+    /// <summary>4 Dec: a CustomerJourney walker took this customer over: gone at once (no walk out).</summary>
+    public void HandOff()
+    {
+        SetHighlighted(false);
+        slot.Vacate(this);
+        manager.CustomerFinishedLeaving(this);
+        Destroy(gameObject);
     }
 
     public void BeginLeaving()
@@ -704,7 +746,11 @@ public sealed class PopcornGameManager : MonoBehaviour
     private IEnumerator SpawnNextCustomerAfter(float delay)
     {
         yield return new WaitForSeconds(delay);
-        while (GhostCounterGate.PopcornHeld) yield return null; // 31 Oct: a ghost holds the counter (MissingPartsGhost)
+        // 4 Dec: wait until the first customer in the line (CustomerJourney) has stepped up to the counter.
+        // Each check also calls them up. Other PCs get Fresh at once and only show what the server sends.
+        while (GhostCounterGate.PopcornHeld || MatchDirector.WorldPaused // 31 Oct ghost holds the counter / 4 Dec VIP is here
+               || CustomerJourney.ServerPoll(CustomerJourney.Counter.Food) == CustomerJourney.Next.Hold)
+            yield return null;
         if (counterSlot.IsOccupied) yield break;
 
         // MULTIPLAYER: the SERVER picks who walks in and what they want, so all
@@ -717,13 +763,16 @@ public sealed class PopcornGameManager : MonoBehaviour
         if (PopcornNetSync.Instance != null)
         {
             PopcornNetSync.Instance.ServerSeatCustomer();
+            // 4 Dec: nobody came up after all (the line changed this frame): ask again soon.
+            if (!PopcornNetSync.Instance.CustomerWaiting) { StartCoroutine(SpawnNextCustomerAfter(0.5f)); yield break; }
             SeatCustomerFromSync();
             yield break;
         }
 
         // No net sync in the scene: use the same guarantees locally.
-        PopcornCustomerType type = Random.value < 0.5f ? PopcornCustomerType.Human : PopcornCustomerType.Ghost;
-        PopcornOrderState order = localOrderDirector.NextFood(++localOrderId, type);
+        bool ghostOnly = MapRuleVip.HumansGone; // 4 Dec
+        PopcornCustomerType type = ghostOnly || Random.value >= 0.5f ? PopcornCustomerType.Ghost : PopcornCustomerType.Human;
+        PopcornOrderState order = localOrderDirector.NextFood(++localOrderId, type, 0.3f, ghostOnly);
 
         counterSlot.Occupy(this, order);
         TaskTimer.Begin(TimerKey);
@@ -773,7 +822,9 @@ public sealed class PopcornGameManager : MonoBehaviour
         else if (counterSlot.ActiveCustomer != null)
         {
             orderText.text = sync.Order.Complete ? "ORDER COMPLETE" : "ORDER ENDED";
-            counterSlot.ActiveCustomer.BeginLeaving();
+            // 4 Dec: the walker already stands where the customer was: remove this one now.
+            if (sync.Order.handedOff && counterSlot.ActiveCustomer.OrderState.id == sync.Order.id) counterSlot.ActiveCustomer.HandOff();
+            else counterSlot.ActiveCustomer.BeginLeaving();
         }
     }
 

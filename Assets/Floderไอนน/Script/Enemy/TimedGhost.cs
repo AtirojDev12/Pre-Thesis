@@ -102,7 +102,7 @@ public class TimedGhost : Enemy_Abstract_Class
             }
             return;
         }
-        if (HasAiAuthority && AgentReady && !isJumpscareTriggered && !DevFrozen) agent.isStopped = false;
+        if (HasAiAuthority && AgentReady && !isJumpscareTriggered && !DevFrozen && !MatchDirector.WorldPaused) agent.isStopped = false;
         base.Update();
     }
 

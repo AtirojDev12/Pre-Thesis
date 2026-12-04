@@ -41,6 +41,7 @@ public sealed class FilmDeadline : NetworkBehaviour
     private int glowDoneForSlot = -1;
     private int stage;
     private int stageSlot = -1;
+    private double pausedFor; // 4 Dec: real seconds the VIP stopped everything while this film was due
 
     // Local only.
     private SeeThroughGlow glow;
@@ -91,6 +92,11 @@ public sealed class FilmDeadline : NetworkBehaviour
     {
         MatchDirector match = MatchDirector.Instance;
         if (match == null || !match.RoundRunning || chore == null) return;
+        if (MatchDirector.WorldPaused) // 4 Dec: the VIP is here: the deadline waits
+        {
+            if (stage == 0 && stageSlot >= 0) pausedFor += Time.deltaTime;
+            return;
+        }
 
         // Yellow glow once per film change, glowSecondsBefore real seconds before it is due.
         int next = chore.ServerNextSlotMinute;
@@ -104,6 +110,7 @@ public sealed class FilmDeadline : NetworkBehaviour
         {
             stage = 0;
             stageSlot = -1;
+            pausedFor = 0d;
             if (missedGlow) missedGlow = false; // changed in time (or no penalties here)
             return;
         }
@@ -114,11 +121,12 @@ public sealed class FilmDeadline : NetworkBehaviour
             // A new film is due (or the missed one was done and another one waits): start again.
             stageSlot = due;
             stage = 0;
+            pausedFor = 0d;
             missedGlow = false;
         }
         if (due < 0) return;
 
-        if (stage == 0 && Now - chore.NeededSince >= Tuning.deadlineSeconds)
+        if (stage == 0 && Now - chore.NeededSince - pausedFor >= Tuning.deadlineSeconds)
         {
             stage = 1;
             missedGlow = true;

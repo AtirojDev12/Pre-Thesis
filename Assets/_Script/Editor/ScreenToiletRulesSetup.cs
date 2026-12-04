@@ -219,8 +219,9 @@ public static class ScreenToiletRulesSetup
         if (doorRoot != null)
             foreach (Transform d in doorRoot)
             {
-                if (d.GetComponentInChildren<Renderer>() == null) continue;
-                Bounds db = RendererBounds(d);
+                Transform look = StallDoorLook(d); // 4 Dec: replaced by a swing door -> measure the new door
+                if (look.GetComponentInChildren<Renderer>() == null) continue;
+                Bounds db = RendererBounds(look);
                 Vector3 outward = ThinAxisToward(db, center);
                 var p = new GameObject(d.name + " (door)").transform;
                 p.SetParent(stallsHolder, false);
@@ -510,6 +511,14 @@ public static class ScreenToiletRulesSetup
             used.Add(c);
         }
         return picked;
+    }
+
+    /// <summary>4 Dec: the swing door that replaced this (switched off) stall door, else the stall door itself.</summary>
+    private static Transform StallDoorLook(Transform oldDoor)
+    {
+        foreach (SwingDoor s in Object.FindObjectsByType<SwingDoor>(FindObjectsInactive.Include, FindObjectsSortMode.None))
+            if (s.Replaced == oldDoor.gameObject) return s.transform;
+        return oldDoor;
     }
 
     private static Bounds RendererBounds(Transform t)

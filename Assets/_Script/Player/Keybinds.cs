@@ -27,7 +27,7 @@ public enum GameAction
 /// NOT the encrypted save: keys belong to this PC, they are not progress.
 /// The two walkie keys keep their old PlayerPrefs names, so old choices survive.
 ///
-/// FIXED KEYS (not here on purpose): Esc (menus), F1/F2/F3/F8/F9 (dev tools),
+/// FIXED KEYS (not here on purpose): Esc (menus), F1/F2/F3/F4/F8/F9 (dev tools),
 /// arrow keys on readable papers, gamepad sticks/buttons.
 ///
 /// NO ALLOCATION per frame: paths are cached in memory, controls are resolved once.

@@ -27,6 +27,10 @@ public sealed class SeatSystem : NetworkBehaviour
     [SerializeField] private CinemaSeat[] seats = new CinemaSeat[0];
 
     private readonly SyncList<SeatUse> uses = new SyncList<SeatUse>();
+    // 5 Dec fix: offline (no server, no client) Mirror throws on any SyncList change
+    // ("InitSyncObject: IsWritable"). Offline the seats use this plain list instead.
+    private readonly List<SeatUse> offlineUses = new List<SeatUse>();
+    private IList<SeatUse> Uses => NetworkMode.IsOffline ? offlineUses : (IList<SeatUse>)uses;
 
     public static SeatSystem Instance { get; private set; }
     public int Count => seats != null ? seats.Length : 0;
@@ -34,6 +38,9 @@ public sealed class SeatSystem : NetworkBehaviour
 
     /// <summary>LOCAL. The seat the local player sits on (-1 = standing).</summary>
     public int LocalSeat { get; private set; } = -1;
+
+    /// <summary>5 Dec: the local player sits on a seat right now.</summary>
+    public static bool LocalSitting => Instance != null && Instance.LocalSeat >= 0;
 
     private const uint OfflinePlayerId = 1u;
     private Rigidbody localBody;
@@ -56,13 +63,15 @@ public sealed class SeatSystem : NetworkBehaviour
 
     public bool IsTaken(int seat)
     {
-        for (int i = 0; i < uses.Count; i++) if (uses[i].seat == seat) return true;
+        CinemaSeat s = Seat(seat);
+        if (s != null && s.NpcHeld) return true; // 5 Dec: an offline NPC customer sits there
+        for (int i = 0; i < Uses.Count; i++) if (Uses[i].seat == seat) return true;
         return false;
     }
 
     private int SeatOfId(uint who)
     {
-        for (int i = 0; i < uses.Count; i++) if (uses[i].who == who) return uses[i].seat;
+        for (int i = 0; i < Uses.Count; i++) if (Uses[i].who == who) return Uses[i].seat;
         return -1;
     }
 
@@ -95,7 +104,7 @@ public sealed class SeatSystem : NetworkBehaviour
     {
         if (!NetworkMode.HasServerAuthority(this) || Seat(seat) == null || who == 0 || IsTaken(seat)) return false;
         ServerFree(who);
-        uses.Add(new SeatUse { seat = seat, who = who });
+        Uses.Add(new SeatUse { seat = seat, who = who });
         return true;
     }
 
@@ -103,7 +112,7 @@ public sealed class SeatSystem : NetworkBehaviour
     public void ServerFree(uint who)
     {
         if (!NetworkMode.HasServerAuthority(this)) return;
-        for (int i = uses.Count - 1; i >= 0; i--) if (uses[i].who == who) uses.RemoveAt(i);
+        for (int i = Uses.Count - 1; i >= 0; i--) if (Uses[i].who == who) Uses.RemoveAt(i);
     }
 
     [Command(requiresAuthority = false)]
@@ -132,17 +141,17 @@ public sealed class SeatSystem : NetworkBehaviour
         if (Time.time < nextServerCheck) return;
         nextServerCheck = Time.time + 0.5f;
         // Downed, dead, gone players stand up. Ghost walkers free their own seat.
-        for (int i = uses.Count - 1; i >= 0; i--)
+        for (int i = Uses.Count - 1; i >= 0; i--)
         {
-            uint who = uses[i].who;
+            uint who = Uses[i].who;
             if (NetworkMode.IsOffline)
             {
                 PlayerHealth me = PlayerHealth.LocalInstance;
-                if (who == OfflinePlayerId && (me == null || me.IsDead || me.IsDowned)) uses.RemoveAt(i);
+                if (who == OfflinePlayerId && (me == null || me.IsDead || me.IsDowned)) Uses.RemoveAt(i);
                 continue;
             }
-            if (!NetworkServer.spawned.TryGetValue(who, out NetworkIdentity id) || id == null) { uses.RemoveAt(i); continue; }
-            if (id.TryGetComponent(out PlayerHealth p) && (p.IsDead || p.IsDowned)) uses.RemoveAt(i);
+            if (!NetworkServer.spawned.TryGetValue(who, out NetworkIdentity id) || id == null) { Uses.RemoveAt(i); continue; }
+            if (id.TryGetComponent(out PlayerHealth p) && (p.IsDead || p.IsDowned)) Uses.RemoveAt(i);
         }
     }
 
@@ -186,15 +195,40 @@ public sealed class SeatSystem : NetworkBehaviour
             if (!localBody.isKinematic) localBody.linearVelocity = Vector3.zero;
             localBody.isKinematic = true; // PlayerMovement stops moving a kinematic body (same as the dev noclip)
         }
+        localRootFitted = false;
         PlaceLocal(me, s);
+        SeatBottomFit.Begin(me, s); // 5 Dec: bottom on the cushion (measured on the model)
         RuleFx.Toast(MapRuleTuning.Current.standHint, 2.5f);
     }
 
     private void PlaceLocal(PlayerHealth me, CinemaSeat s)
     {
-        Vector3 at = s.FloorPoint + Vector3.down * MapRuleTuning.Current.playerSitDrop;
+        Vector3 at = SitRoot(s);
         me.transform.SetPositionAndRotation(at, s.Facing);
         if (localBody != null) { localBody.position = at; localBody.rotation = s.Facing; }
+    }
+
+    /// <summary>
+    /// 5 Dec (Mr.k): where the sitting player's body goes. Rule: the player's BOTTOM is 0.01 m above the seat
+    /// cushion (MapRuleTuning > Player Sit Bottom Above Seat). SeatBottomFit measures the real bottom of the
+    /// sitting model every frame and moves the body so it matches (LocalRootY). Until it has measured: the
+    /// old way (saved floor point - Player Sit Drop).
+    /// </summary>
+    private Vector3 SitRoot(CinemaSeat s)
+    {
+        Vector3 at = s.FloorPoint;
+        at.y = localRootFitted ? localRootY : s.FloorPoint.y - MapRuleTuning.Current.playerSitDrop;
+        return at;
+    }
+
+    private bool localRootFitted;
+    private float localRootY;
+
+    /// <summary>LOCAL. SeatBottomFit: the body's height that puts the bottom on the cushion.</summary>
+    public void LocalSetRootY(float y)
+    {
+        localRootY = y;
+        localRootFitted = true;
     }
 
     /// <summary>LOCAL. Stand up (SPACE, or forced).</summary>
@@ -235,12 +269,19 @@ public sealed class SeatSystem : NetworkBehaviour
         Keyboard keyboard = Keyboard.current;
         bool space = keyboard != null && keyboard.spaceKey.wasPressedThisFrame && !GameplayInput.Blocked;
         if (forced || space || lost) { LocalStand(); return; }
-        // Keep the body on the seat (the facing follows the mouse; only the position is held).
-        Vector3 at = Seat(LocalSeat).FloorPoint + Vector3.down * MapRuleTuning.Current.playerSitDrop;
+        // Keep the body on the seat.
+        Vector3 at = SitRoot(Seat(LocalSeat));
         if ((me.transform.position - at).sqrMagnitude > 0.0004f)
         {
             me.transform.position = at;
             if (localBody != null) localBody.position = at;
+        }
+        // 5 Dec: the body never turns while seated (the head turns instead: FirstPersonCamera, 85 degrees each way).
+        Quaternion facing = Seat(LocalSeat).Facing;
+        if (Quaternion.Angle(me.transform.rotation, facing) > 0.1f)
+        {
+            me.transform.rotation = facing;
+            if (localBody != null) localBody.rotation = facing;
         }
     }
 
@@ -249,21 +290,24 @@ public sealed class SeatSystem : NetworkBehaviour
     private void ShowPoses()
     {
         poseNow.Clear();
-        for (int i = 0; i < uses.Count; i++) poseNow.Add(uses[i].who);
-        foreach (uint who in poseNow) if (!poseShown.Contains(who)) SetPose(who, true);
-        foreach (uint who in poseShown) if (!poseNow.Contains(who)) SetPose(who, false);
+        for (int i = 0; i < Uses.Count; i++) poseNow.Add(Uses[i].who);
+        foreach (uint who in poseNow) if (!poseShown.Contains(who)) SetPose(who, true, Seat(SeatOfId(who)));
+        foreach (uint who in poseShown) if (!poseNow.Contains(who)) SetPose(who, false, null);
         poseShown.Clear();
         foreach (uint who in poseNow) poseShown.Add(who);
     }
 
-    private static void SetPose(uint who, bool sitting)
+    /// <param name="seat">4 Dec: an NPC (walker) sitting down is fitted onto this seat's cushion (no floating).</param>
+    private static void SetPose(uint who, bool sitting, CinemaSeat seat)
     {
         GameObject body = null;
         if (NetworkMode.IsOffline) body = who == OfflinePlayerId && PlayerHealth.LocalInstance != null ? PlayerHealth.LocalInstance.gameObject : null;
         else if (NetworkClient.spawned.TryGetValue(who, out NetworkIdentity id) && id != null) body = id.gameObject;
         if (body == null) return;
         SitPose pose = SitPose.For(body);
-        if (pose != null) pose.Sitting = sitting;
+        if (pose == null) return;
+        pose.Sitting = sitting;
+        if (body.GetComponent<MapWalker>() != null) pose.FitOnSeat(sitting ? seat : null);
     }
 
     private void Update()

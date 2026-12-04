@@ -14,6 +14,19 @@ public sealed class SitPose : MonoBehaviour
 {
     public bool Sitting { get; set; }
 
+    /// <summary>
+    /// 4 Dec: an NPC (customer / ghost walker) sits ON this seat: its hips are moved onto the seat
+    /// (before, the feet were put on the floor and the body floated above the seat). Players: never call.
+    /// </summary>
+    public void FitOnSeat(CinemaSeat seat)
+    {
+        SitHeight fit = GetComponent<SitHeight>();
+        if (seat == null) { if (fit != null) fit.Seat = null; return; }
+        if (fit == null) fit = gameObject.AddComponent<SitHeight>();
+        fit.Pose = this;
+        fit.Seat = seat;
+    }
+
     private Animator animator;
     private Transform[] upper = new Transform[2], lower = new Transform[2], foot = new Transform[2];
     private bool ready, failed;
@@ -69,5 +82,41 @@ public sealed class SitPose : MonoBehaviour
             if (upper[i] == null || lower[i] == null || foot[i] == null) { failed = true; return false; }
         ready = true;
         return true;
+    }
+}
+
+/// <summary>
+/// 4 Dec 2026 (Mr.k): puts a seated NPC's hips ON the seat. Runs after CustomerModelVisual
+/// (which keeps the feet on the floor), every frame, from the animated pose. LOCAL ONLY, cosmetic.
+/// 5 Dec fix: the seat height is the OPEN cushion's top (CinemaSeat.SeatTopY). Before, it was the
+/// cushion as it is now - folded upright when the seat was not marked taken - so NPCs floated.
+/// Height: MapRuleTuning > npcSitHipAboveSeat. NPCs only (players are placed by SeatSystem).
+/// </summary>
+[DefaultExecutionOrder(100)]
+[DisallowMultipleComponent]
+public sealed class SitHeight : MonoBehaviour
+{
+    public SitPose Pose { get; set; }
+    public CinemaSeat Seat { get; set; }
+
+    private Transform hips;
+    private bool searched;
+    private Vector3 baseLocal;
+    private bool hasBase;
+
+    private void LateUpdate()
+    {
+        if (!hasBase) { baseLocal = transform.localPosition; hasBase = true; }
+        transform.localPosition = baseLocal; // undo last frame's lift: measure from the grounded pose
+        if (Pose == null || !Pose.Sitting || Seat == null) return;
+        if (!searched)
+        {
+            searched = true;
+            Animator animator = GetComponent<Animator>();
+            if (animator != null && animator.avatar != null && animator.avatar.isHuman) hips = animator.GetBoneTransform(HumanBodyBones.Hips);
+        }
+        if (hips == null) return;
+        float delta = Seat.SeatTopY + MapRuleTuning.Current.npcSitHipAboveSeat - hips.position.y;
+        transform.position += Vector3.up * delta;
     }
 }

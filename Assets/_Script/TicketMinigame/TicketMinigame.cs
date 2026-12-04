@@ -16,6 +16,8 @@ public struct TicketCustomerState
     public bool hasMovie;
     public int movieIndex;
     public int requestedMovieIndex;
+    /// <summary>4 Dec: NPC model seed (0 = the round). The same customer keeps its model at both counters.</summary>
+    public uint lookSeed;
 }
 
 /// <summary>
@@ -66,6 +68,7 @@ public sealed class TicketMinigame : MonoBehaviour
     private const string TicketZoneID = "zone_ticket";
 
     private TicketCustomerState state;
+    private uint journey; // 4 Dec: SERVER. CustomerJourney id of the customer at the counter (0 = came from outside)
     private float delay;
     private int waypoint;
     private GameObject customer;
@@ -115,6 +118,7 @@ public sealed class TicketMinigame : MonoBehaviour
         if (online != wasOnline)
         {
             state = default;
+            journey = 0;
             orderDirector.Reset();
             delay = delayBetweenCustomers;
             wasOnline = online;
@@ -128,20 +132,38 @@ public sealed class TicketMinigame : MonoBehaviour
     private void Advance(float dt)
     {
         if (state.stage == TicketCustomerStage.Waiting) return;
+        if (MatchDirector.WorldPaused) return; // 4 Dec: the VIP is here, customers wait
         if (state.stage == TicketCustomerStage.BetweenCustomers)
         {
             if (GhostCounterGate.TicketHeld) return; // 31 Oct: a ghost holds the counter (MissingPartsGhost)
             delay -= dt;
             if (delay > 0) return;
+            // 4 Dec: the first customer in the line (CustomerJourney) steps up to the counter.
+            // Hold = nobody there yet. Fresh = no lines in this scene: the old way (walk in from the spawn).
+            CustomerJourney.Next next = CustomerJourney.ServerNext(CustomerJourney.Counter.Ticket, out CustomerJourney.Visitor visitor);
+            if (next == CustomerJourney.Next.Hold) return;
+            bool fromLine = next == CustomerJourney.Next.Visitor;
             state.round++;
             state.hasMovie = false;
-            state.ghost = Random.value < ghostChance;
+            bool ghostOnly = MapRuleVip.HumansGone; // 4 Dec: after the VIP has come only ghosts buy tickets
+            state.ghost = fromLine ? visitor.ghost : ghostOnly || Random.value < ghostChance;
             state.requestedMovieIndex = Random.Range(0, movies.Length);
-            orderDirector.NextTicket(movies.Length, ref state.requestedMovieIndex, ref state.ghost);
+            orderDirector.NextTicket(movies.Length, ref state.requestedMovieIndex, ref state.ghost, ghostOnly, fromLine);
+            journey = fromLine ? visitor.id : 0u;
+            state.lookSeed = fromLine ? visitor.seed : (uint)state.round;
+            waypoint = 0;
+            if (fromLine)
+            {
+                // It already walked up: it stands at the counter now.
+                state.position = counterPoint.position;
+                state.rotation = counterPoint.rotation;
+                state.stage = TicketCustomerStage.Waiting;
+                TaskTimer.Begin(TimerKey);
+                return;
+            }
             state.position = spawnPoint.position;
             state.rotation = spawnPoint.rotation;
             state.stage = TicketCustomerStage.WalkingIn;
-            waypoint = 0;
             return;
         }
         bool arriving = state.stage == TicketCustomerStage.WalkingIn;
@@ -162,6 +184,24 @@ public sealed class TicketMinigame : MonoBehaviour
             TaskTimer.Begin(TimerKey);
         }
         else delay = delayBetweenCustomers;
+    }
+
+    /// <summary>
+    /// 4 Dec (CustomerJourney): this counter's route BACKWARDS: counter point, approach points (last to
+    /// first), spawn point. The line stands along it; new customers appear at the last point.
+    /// </summary>
+    /// <summary>4 Dec: which way a customer at the counter faces (towards the seller).</summary>
+    public Quaternion ServerCounterFacing => counterPoint != null ? counterPoint.rotation : Quaternion.identity;
+
+    public bool ServerRoute(System.Collections.Generic.List<Vector3> points)
+    {
+        points.Clear();
+        if (counterPoint == null || spawnPoint == null) return false;
+        points.Add(counterPoint.position);
+        for (int i = approachPath.Length - 1; i >= 0; i--)
+            if (approachPath[i] != null) points.Add(approachPath[i].position);
+        points.Add(spawnPoint.position);
+        return true;
     }
 
     public void RequestSale(bool ghostTicket, GameObject interactor)
@@ -286,6 +326,15 @@ public sealed class TicketMinigame : MonoBehaviour
         state.stage = TicketCustomerStage.WalkingOut;
         state.hasMovie = false;
         waypoint = 0;
+        // 4 Dec: the customer goes on to the food counter's line (or, after both counters, to its seat).
+        // A walker takes over here, so the counter's own customer is gone at once.
+        if (CustomerJourney.ServerLeave(CustomerJourney.Counter.Ticket, journey, state.ghost,
+                state.lookSeed != 0 ? state.lookSeed : (uint)state.round, state.position, state.rotation.eulerAngles.y))
+        {
+            state.stage = TicketCustomerStage.BetweenCustomers;
+            delay = delayBetweenCustomers;
+        }
+        journey = 0;
         if (bubble != null) bubble.enabled = false;
         if (networkSync != null && networkSync.IsServerReady) networkSync.Publish(state);
         // Consume the round first; duplicate requests must not punish twice.
@@ -315,7 +364,7 @@ public sealed class TicketMinigame : MonoBehaviour
                 float gapAboveHead = Mathf.Max(0.1f, bubbleOffset.y - 1f);
                 customerModel = CustomerModelVisual.TryCreate(
                     visible.ghost ? "Ghost Ticket Customer" : "Human Ticket Customer", visible.position,
-                    visible.rotation, (uint)visible.round, visible.stage != TicketCustomerStage.Waiting,
+                    visible.rotation, visible.lookSeed != 0 ? visible.lookSeed : (uint)visible.round, visible.stage != TicketCustomerStage.Waiting,
                     gapAboveHead, false, visible.ghost);
             }
             if (customerModel != null)

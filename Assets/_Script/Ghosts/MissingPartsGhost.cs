@@ -277,8 +277,15 @@ public sealed class MissingPartsGhost : InteractableBase, IDevGhostSource
         roundSeenAt = -1f;
         int from = Mathf.Clamp(earliestHour, 0, 5) * 60;
         int to = Mathf.Max(from + 1, Mathf.Clamp(latestHour, 1, 6) * 60);
+        // 4 Dec 2026 fix: never walking in when the VIP comes (map rules hour, 03:00). It must
+        // already stand at its counter by then, so the last spawn is VipGapMinutes before it.
+        MapRuleTuning tuning = MapRuleTuning.Current;
+        if (tuning != null) to = Mathf.Min(to, Mathf.Max(from + 1, tuning.mapRulesHour * 60 - VipGapMinutes));
         spawnMinute = Random.Range(from, to); // max is exclusive: always BEFORE latestHour
     }
+
+    /// <summary>4 Dec: in-game minutes between the last possible spawn and the VIP's arrival.</summary>
+    private const int VipGapMinutes = 20;
 
     private void OnDisable()
     {
@@ -399,6 +406,15 @@ public sealed class MissingPartsGhost : InteractableBase, IDevGhostSource
         }
         if (!Active) return;
 
+        // 4 Dec: the VIP is here: it stands still and its timers wait.
+        if (MatchDirector.WorldPaused)
+        {
+            if (deadline > 0d) deadline += Time.deltaTime;
+            leaveUntil += Time.deltaTime;
+            if (agent != null && agent.isActiveAndEnabled && agent.isOnNavMesh && !agent.isStopped) agent.isStopped = true;
+            return;
+        }
+
         if (deadline > 0d && Now >= deadline && missing != GhostBodyPart.None && stage != Stage.Leaving)
         {
             ServerAttack();
@@ -437,6 +453,9 @@ public sealed class MissingPartsGhost : InteractableBase, IDevGhostSource
             roundSeenAt = Time.time;
         }
         if (Time.time - roundSeenAt < 5f) return false;
+        // 4 Dec 2026 fix: the VIP has stopped the world (or the clock jumped past 03:00 with a
+        // dev cheat). Do not appear now, or it can stand inside the VIP. It comes when the world runs again.
+        if (MatchDirector.WorldPaused || MapRuleVip.ServerVipWaiting) return false;
         match.GetInGameTime(out int hour, out int minute);
         return hour * 60 + minute >= spawnMinute;
     }

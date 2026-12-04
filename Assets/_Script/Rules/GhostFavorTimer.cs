@@ -57,6 +57,7 @@ public sealed class GhostFavorTimer : MonoBehaviour
             return;
         }
         if (running) return;
+        if (MatchDirector.WorldPaused) return; // 4 Dec: the VIP is here: the timer waits
         timer += Time.deltaTime;
         if (timer >= IntervalSeconds)
         {

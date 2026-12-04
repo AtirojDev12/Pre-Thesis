@@ -42,6 +42,32 @@ public sealed class RuleCryingStall : ZoneRuleBase
 
     [SyncVar(hook = nameof(OnCryingChanged))] private bool isCrying;
 
+    // 4 Dec 2026 (Mr.k): the real stall door (SwingDoor) of the last stall, when the toilet has them
+    // (Tools > Pre-Thesis > One Step > Toilet Stall Doors). While crying it is shut and locked, and
+    // the old closed-door mockup stays hidden (it would sit inside the real door).
+    private SwingDoor lastDoor;
+    private bool lastDoorLooked;
+
+    private SwingDoor LastDoor
+    {
+        get
+        {
+            if (lastDoorLooked) return lastDoor;
+            lastDoorLooked = true;
+            Vector3 at = stallPoint != null ? stallPoint.position : closedDoorLook != null ? closedDoorLook.transform.position : transform.position;
+            float best = 2.5f * 2.5f;
+            foreach (SwingDoor d in FindObjectsByType<SwingDoor>(FindObjectsSortMode.None))
+            {
+                Renderer leaf = d.GetComponentInChildren<Renderer>();
+                Vector3 c = leaf != null ? leaf.bounds.center : d.transform.position; // the root sits on the hinge, at one side
+                Vector3 diff = c - at;
+                diff.y = 0f;
+                if (diff.sqrMagnitude < best) { best = diff.sqrMagnitude; lastDoor = d; }
+            }
+            return lastDoor;
+        }
+    }
+
     private enum Phase { Idle, WaitDark, Still }
     private Phase phase;
     private double phaseEnd;
@@ -90,6 +116,7 @@ public sealed class RuleCryingStall : ZoneRuleBase
     {
         isCrying = true;
         Apply(true);
+        if (LastDoor != null) LastDoor.ServerSetLocked(true); // 4 Dec: shut + locked, someone is inside
         ServerLockIn();
         phase = Phase.WaitDark;
         phaseEnd = Now + darkWithinSeconds;
@@ -113,6 +140,7 @@ public sealed class RuleCryingStall : ZoneRuleBase
     {
         isCrying = false;
         Apply(false);
+        if (LastDoor != null) LastDoor.ServerSetLocked(false);
         phase = Phase.Idle;
         watch.Clear();
         ServerRelease();
@@ -128,7 +156,8 @@ public sealed class RuleCryingStall : ZoneRuleBase
 
     private void Apply(bool on)
     {
-        if (closedDoorLook != null && closedDoorLook.activeSelf != on) closedDoorLook.SetActive(on);
+        bool mockup = on && LastDoor == null; // 4 Dec: the real stall door shows "closed" itself
+        if (closedDoorLook != null && closedDoorLook.activeSelf != mockup) closedDoorLook.SetActive(mockup);
         if (crying == null) return;
         if (on)
         {

@@ -6,6 +6,16 @@ using UnityEngine;
 /// Toilet rules ask "is it dark in here?" (<see cref="IsDark"/> = the switch is off).
 ///
 /// An optional building zone links the room's existing wall switches and fixtures.
+///
+/// 4 Dec 2026 fix (Mr.k): the room is found from the ZONE BOX, not from the typed ID.
+///   Before: the Women's Toilet zone box was moved to the hallway toilet, but this still said
+///   "FemaleToilet" (the OLD room). So the rule read the old room's switch: you fed the ghosts
+///   in the dark in the new room and the game did not count it.
+///   Now: on start it picks the Building Lights zone whose lamps hang inside its own RuleZone
+///   box (the parent "Men's Toilet" / "Women's Toilet"). Move the box = the rule follows.
+///   The typed ID is only used when no lamp is inside the box.
+///   Also: no power (03:00 blackout, security guard, building off) = DARK for the rules,
+///   because the players see a dark room.
 /// IndependentLight keeps the mood lamps under this component's flicker control.
 ///
 /// LOOK (designer, Inspector): dim, warm lamps that flicker now and then for mood.
@@ -24,8 +34,63 @@ public sealed class ToiletLight : NetworkBehaviour
     [Header("Room zone")]
     [Tooltip("Optional Building Lights zone ID. All switches in this zone share the same room state.")]
     [SerializeField] private string buildingZoneId = "";
+    [Tooltip("4 Dec: the zone box of this toilet. Empty = the RuleZone this switch sits under.")]
+    [SerializeField] private RuleZone room;
     private BuildingLightManager ZoneManager => BuildingLightManager.Instance != null &&
-        BuildingLightManager.Instance.HasZone(buildingZoneId) ? BuildingLightManager.Instance : null;
+        BuildingLightManager.Instance.HasZone(RoomZoneId) ? BuildingLightManager.Instance : null;
+
+    // 4 Dec: the Building Lights zone of the room inside the zone box (found once, the same on every PC).
+    private string roomZoneId;
+    private bool roomResolved;
+
+    /// <summary>The Building Lights zone this toilet uses (found from the zone box).</summary>
+    public string RoomZoneId
+    {
+        get
+        {
+            if (!roomResolved) ResolveRoom();
+            return roomResolved ? roomZoneId : buildingZoneId;
+        }
+    }
+
+    private void ResolveRoom()
+    {
+        BuildingLightManager manager = BuildingLightManager.Instance;
+        if (manager == null) return; // try again next time
+        roomResolved = true;
+        roomZoneId = buildingZoneId;
+        RuleZone box = room != null ? room : GetComponentInParent<RuleZone>(true);
+        if (box == null) return;
+
+        string best = null;
+        int bestCount = 0;
+        var found = new System.Collections.Generic.List<Light>();
+        foreach (BuildingLightManager.LightZone z in manager.Zones)
+        {
+            if (z == null || string.IsNullOrWhiteSpace(z.zoneId)) continue;
+            int count = 0;
+            if (z.lightRoots != null)
+                foreach (Transform root in z.lightRoots)
+                {
+                    if (root == null) continue;
+                    found.Clear();
+                    root.GetComponentsInChildren(true, found);
+                    foreach (Light l in found) if (l != null && box.ContainsFlat(l.transform.position)) count++;
+                }
+            if (z.additionalLights != null)
+                foreach (Light l in z.additionalLights) if (l != null && box.ContainsFlat(l.transform.position)) count++;
+            if (count > bestCount) { bestCount = count; best = z.zoneId; }
+        }
+        if (best == null)
+        {
+            if (!manager.HasZone(buildingZoneId))
+                Debug.LogWarning($"[ToiletLight] '{box.ZoneName}': no Building Lights lamp is inside the zone box. The rule uses its own switch only.", this);
+            return;
+        }
+        if (best != buildingZoneId)
+            Debug.LogWarning($"[ToiletLight] '{box.ZoneName}': typed light zone \"{buildingZoneId}\" is another room. Using \"{best}\" (the room inside the zone box).", this);
+        roomZoneId = best;
+    }
 
     [Header("Lamps")]
     [Tooltip("The lamp mockups on the ceiling (their Light components are driven from here).")]
@@ -57,9 +122,21 @@ public sealed class ToiletLight : NetworkBehaviour
     private const float Step = 0.07f;   // on/off speed inside a flicker
 
     /// <summary>Every machine: the switch is ON.</summary>
-    public bool SwitchOn => ZoneManager != null ? ZoneManager.ZoneLightsOn(buildingZoneId) : switchOn;
-    /// <summary>Every machine: this room's light is off (the switch). Flicker does not count.</summary>
-    public bool IsDark => !SwitchOn;
+    public bool SwitchOn => ZoneManager != null ? ZoneManager.ZoneLightsOn(RoomZoneId) : switchOn;
+
+    /// <summary>4 Dec: power reaches this room (not the 03:00 blackout, no security guard cut, building on).</summary>
+    public bool Powered
+    {
+        get
+        {
+            BuildingLightManager m = BuildingLightManager.Instance;
+            if (m == null) return true;
+            return ZoneManager != null ? m.ZonePowered(RoomZoneId) : BuildingLightManager.LightsOn && !m.Blackout;
+        }
+    }
+
+    /// <summary>Every machine: this room is dark (switch off OR no power). Flicker does not count.</summary>
+    public bool IsDark => !SwitchOn || !Powered;
 
     /// <summary>SERVER. Someone used the switch (body, new state).</summary>
     public event System.Action<GameObject, bool> ServerSwitched;
@@ -108,7 +185,7 @@ public sealed class ToiletLight : NetworkBehaviour
     public void ServerSet(bool on, GameObject who = null)
     {
         if (!NetworkMode.HasServerAuthority(this) || SwitchOn == on) return;
-        if (ZoneManager != null) ZoneManager.SetZoneLights(buildingZoneId, on);
+        if (ZoneManager != null) ZoneManager.SetZoneLights(RoomZoneId, on);
         switchOn = on;
         button.ServerSetLabel(on ? "Turn light off" : "Turn light on");
         ServerSwitched?.Invoke(who, on);
@@ -121,7 +198,8 @@ public sealed class ToiletLight : NetworkBehaviour
         bool roomOn = SwitchOn;
         if (NetworkMode.HasServerAuthority(this))
             button.ServerSetLabel(roomOn ? "Turn light off" : "Turn light on");
-        bool powered = roomOn && (ZoneManager == null || BuildingLightManager.LightsOn);
+        // 4 Dec: also dark when a Map Rule cuts the power or in the 03:00 blackout.
+        bool powered = roomOn && Powered;
         double t = NetworkMode.IsOffline ? Time.timeAsDouble : NetworkTime.time;
         for (int i = 0; i < lights.Length; i++)
         {

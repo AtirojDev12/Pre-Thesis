@@ -13903,6 +13903,14 @@ PrefabInstance:
       propertyPath: m_AdditionalShaderChannelsFlag
       value: 25
       objectReference: {fileID: 0}
+    - target: {fileID: 1255344856697280217, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
+      propertyPath: m_fontColor32.rgba
+      value: 4284076543
+      objectReference: {fileID: 0}
+    - target: {fileID: 1255344856697280217, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
     - target: {fileID: 1323498377710997768, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
       propertyPath: m_fontColor32.rgba
       value: 4293783797
@@ -14055,6 +14063,14 @@ PrefabInstance:
       propertyPath: m_TextStyleHashCode
       value: -1183493901
       objectReference: {fileID: 0}
+    - target: {fileID: 7792045590137723766, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
+      propertyPath: m_fontColor32.rgba
+      value: 4283193842
+      objectReference: {fileID: 0}
+    - target: {fileID: 7792045590137723766, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
+      propertyPath: m_TextStyleHashCode
+      value: -1183493901
+      objectReference: {fileID: 0}
     - target: {fileID: 7831566281193862166, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
       propertyPath: m_AdditionalShaderChannelsFlag
       value: 25
@@ -14070,6 +14086,10 @@ PrefabInstance:
     - target: {fileID: 7933708090886523710, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
       propertyPath: m_Name
       value: GAME HUD
+      objectReference: {fileID: 0}
+    - target: {fileID: 8666804993443538823, guid: 8cc89734ff083c245abb1a8ebb708302, type: 3}
+      propertyPath: m_AdditionalShaderChannelsFlag
+      value: 25
       objectReference: {fileID: 0}
     m_RemovedComponents: []
     m_RemovedGameObjects: []

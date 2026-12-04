@@ -186,6 +186,9 @@ public sealed class ZoneChoreSpot : InteractableBase
 
     public override string GetInteractionPrompt()
     {
+        // 4 Dec: the mop is in the (left) hand but the other hand holds a hotbar item.
+        if (needsItem == CarryProp.Mop && CarryProp.LocalHolds(CarryProp.Mop) && CarryProp.LocalHotbarHandBusy)
+            return CarryProp.MopNeedsBothHandsLine;
         if (HasItemForWork(null)) return needsMatchingLabel && !string.IsNullOrEmpty(dueLabel) ? promptText + ": \"" + dueLabel + "\"" : promptText;
         if (needsMatchingLabel && !string.IsNullOrEmpty(dueLabel))
         {
@@ -204,6 +207,8 @@ public sealed class ZoneChoreSpot : InteractableBase
     private bool HasItemForWork(GameObject player)
     {
         if (string.IsNullOrEmpty(needsItem)) return true;
+        // 4 Dec: the mop needs both hands (no hotbar item in the other hand).
+        if (needsItem == CarryProp.Mop) return player == null ? CarryProp.LocalMopReady : CarryProp.ServerMopReady(player);
         if (!needsMatchingLabel) return player == null ? CarryProp.LocalHolds(needsItem) : CarryProp.ServerHeld(player, needsItem) != null;
         // 17 Nov: the film reel's label must be the time that is due now.
         string label = player == null ? CarryProp.LocalHeldLabel(needsItem) : CarryProp.ServerHeld(player, needsItem)?.Label;
@@ -231,6 +236,7 @@ public sealed class ZoneChoreSpot : InteractableBase
         {
             // 17 Nov: mop / the right film reel in the hand first. A wrong film is refused.
             CarryProp held = CarryProp.ServerHeld(interactor, needsItem);
+            if (needsItem == CarryProp.Mop && held != null) Say(interactor, CarryProp.MopNeedsBothHandsLine); // 4 Dec
             if (needsMatchingLabel && held != null)
                 Say(interactor, "The projector refused it: wrong film (\"" + held.Label + "\"). It needs " + DueText + ".");
             return;

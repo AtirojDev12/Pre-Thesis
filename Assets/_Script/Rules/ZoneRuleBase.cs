@@ -114,6 +114,7 @@ public abstract class ZoneRuleBase : NetworkBehaviour
             if (!isActiveAndEnabled || zone == null || !RulesActiveNow) return false;
             MatchDirector match = MatchDirector.Instance;
             if (match != null && !match.RoundRunning) return false;
+            if (MatchDirector.WorldPaused) return false; // 4 Dec: the VIP is here (a running rule event ends, no penalty)
             if (!ServerPickRulesIfNeeded(match)) return false; // round not set up yet
             return activeThisRound;
         }

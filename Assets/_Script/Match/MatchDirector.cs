@@ -389,6 +389,20 @@ public class MatchDirector : NetworkBehaviour
     [SyncVar] private bool clockPaused;
     /// <summary>The night clock is stopped (VIP guest).</summary>
     public bool ClockPaused => clockPaused;
+
+    /// <summary>
+    /// 4 Dec 2026 (Mr.k): the VIP guest is here, so EVERYTHING else waits (every machine can read it):
+    /// customers, zone rules, task / film timers, ghosts, map events and sanity loss.
+    /// Only the VIP and the players move. Same switch as the stopped night clock.
+    /// </summary>
+    public static bool WorldPaused
+    {
+        get
+        {
+            MatchDirector m = Instance;
+            return m != null && m.clockPaused && m.phase == MatchPhase.Night;
+        }
+    }
     /// <summary>SERVER. Stop / restart the night clock (only the Night phase stops).</summary>
     public void ServerSetClockPaused(bool paused)
     {

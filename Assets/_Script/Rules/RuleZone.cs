@@ -89,6 +89,19 @@ public sealed class RuleZone : MonoBehaviour
         return false;
     }
 
+    /// <summary>
+    /// 4 Dec 2026: true if a point is inside a box when you look from above (height ignored).
+    /// For ceiling lamps, which hang above the box.
+    /// </summary>
+    public bool ContainsFlat(Vector3 point)
+    {
+        Vector3 local = transform.InverseTransformPoint(point);
+        if (Inside(local, center, size, float.PositiveInfinity)) return true;
+        for (int i = 0; i < moreBoxes.Count; i++)
+            if (Inside(local, moreBoxes[i].center, moreBoxes[i].size, float.PositiveInfinity)) return true;
+        return false;
+    }
+
     private static bool Inside(Vector3 local, Vector3 boxCenter, Vector3 boxSize, float slackY)
     {
         Vector3 d = local - boxCenter;

@@ -44,6 +44,10 @@ public sealed class RuleGhostFood : ZoneRuleBase
     private bool boxIn;
     private int choresHere;
     private int choresDone;
+    // 4 Dec 2026 fix: the toilet became clean while the rule could not start (e.g. the VIP had stopped
+    // everything at 03:00, or the round was not set up yet). Before, the drop spot then NEVER appeared
+    // (no chore was left to finish). Now it starts as soon as the rule may run again.
+    private bool cleanWaiting;
 
     private void Start()
     {
@@ -70,11 +74,15 @@ public sealed class RuleGhostFood : ZoneRuleBase
     {
         if (phase != Phase.WaitClean || chore.Kind != ZoneTaskKind.CleanToilet || zone == null || !zone.Contains(chore.transform.position)) return;
         choresDone++;
-        if (choresDone >= choresHere && ServerRuleLive) BeginFeed();
+        Log($"Toilet chore {choresDone} / {choresHere} done.");
+        if (choresDone < choresHere) return;
+        if (ServerRuleLive) BeginFeed();
+        else { cleanWaiting = true; Log("Toilet is clean, but the rule cannot start now (VIP / round). It starts when it can."); }
     }
 
     private void BeginFeed()
     {
+        cleanWaiting = false;
         phase = Phase.Feed;
         phaseEnd = Now + windowSeconds;
         boxIn = false;
@@ -94,7 +102,14 @@ public sealed class RuleGhostFood : ZoneRuleBase
 
     private void Update()
     {
-        if (!IsServerSide || phase == Phase.WaitClean || phase == Phase.Done) return;
+        if (!IsServerSide) return;
+        if (phase == Phase.WaitClean)
+        {
+            if (cleanWaiting && ServerRuleLive) { cleanWaiting = false; BeginFeed(); }
+            return;
+        }
+        if (phase == Phase.Done) return;
+        if (MatchDirector.WorldPaused) { phaseEnd += Time.deltaTime; return; } // 4 Dec: the VIP is here: the timer waits, the box stays
         if (!ServerRuleLive) { Finish(); return; }
 
         List<PlayerHealth> held = ServerInvolved();       // who it started on, wherever they are now
