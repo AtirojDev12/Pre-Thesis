@@ -69,6 +69,8 @@ public sealed class CustomerJourney : MonoBehaviour
         public readonly List<Vector3> via = new List<Vector3>(); // 5 Dec: walk these points first, in order
         public int viaIndex;
         public bool OnVia => viaIndex < via.Count;
+        public float pace = 1f;   // 5 Dec: speed x this (two going to the end of the same line)
+        public bool racing;
     }
 
     private const float Reach = 0.6f;
@@ -208,6 +210,7 @@ public sealed class CustomerJourney : MonoBehaviour
 
         TickSpawn(Counter.Ticket);
         TickSpawn(Counter.Food);
+        PaceLines(); // 5 Dec: two walking to the end of the same line never arrive together
 
         for (int i = trips.Count - 1; i >= 0; i--)
         {
@@ -259,6 +262,76 @@ public sealed class CustomerJourney : MonoBehaviour
         Vector3 look = Flat(route[route.Count - 2] - spawn);
         Appear(walker, t, spawn, look.sqrMagnitude > 0.0001f ? Quaternion.LookRotation(look).eulerAngles.y : 0f);
         JoinLine(t, counter);
+    }
+
+    // ---- 5 Dec (Mr.k): two customers walking to the END of the same line at once -------------
+    //   (one walks in from the spawn, the other comes over from the other counter). They arrived
+    //   together, stood almost inside each other and got stuck for a while.
+    //   Now: the one NEARER the end of the line walks x1.5 and takes the first free place; every other
+    //   one walking to that line walks / 1.5. When the nearer one stands in the line, the rest walk at
+    //   normal speed again (or the next nearest leads, if two are still walking). Only customers within
+    //   RacePullDistance of the line's end count (one far away is not slowed down).
+
+    private const float RaceFast = 1.5f;
+    private const float RacePullDistance = 12f;
+    private readonly List<Trip> racers = new List<Trip>();
+    private readonly Trip[] raceLeader = new Trip[2];
+
+    private void PaceLines()
+    {
+        foreach (Trip t in trips) t.racing = false;
+        PaceLine(Counter.Ticket);
+        PaceLine(Counter.Food);
+        foreach (Trip t in trips) if (!t.racing) SetPace(t, 1f);
+    }
+
+    private void PaceLine(Counter counter)
+    {
+        int c = (int)counter;
+        racers.Clear();
+        int standing = 0;
+        foreach (Trip t in trips)
+        {
+            if (t.target != counter || t.step != Step.Line || t.OnVia || t.walker == null) continue;
+            if (AtLineSpot(t)) standing++;
+            else racers.Add(t);
+        }
+        Vector3 tail = Spot(counter, standing + 1); // the first free place at the end of the line
+        for (int i = racers.Count - 1; i >= 0; i--)
+            if (Flat(racers[i].walker.transform.position - tail).magnitude > RacePullDistance) racers.RemoveAt(i);
+        if (racers.Count < 2) { raceLeader[c] = null; return; }
+
+        // The leader is picked once (the nearest), and stays the leader until it stands in the line.
+        Trip leader = raceLeader[c];
+        if (leader == null || !racers.Contains(leader))
+        {
+            float best = float.MaxValue;
+            foreach (Trip t in racers)
+            {
+                float d = Flat(t.walker.transform.position - tail).magnitude;
+                if (d < best) { best = d; leader = t; }
+            }
+            raceLeader[c] = leader;
+            // The leader takes the first free place (earliest place number among the walkers): no crossing.
+            Trip first = leader;
+            foreach (Trip t in racers) if (t.joined < first.joined) first = t;
+            if (first != leader) (first.joined, leader.joined) = (leader.joined, first.joined);
+        }
+        foreach (Trip t in racers)
+        {
+            t.racing = true;
+            SetPace(t, t == leader ? RaceFast : 1f / RaceFast);
+        }
+    }
+
+    /// <summary>Standing at its place in the line (not walking to it).</summary>
+    private bool AtLineSpot(Trip t) => Flat(t.walker.transform.position - Spot(t.target, LineIndex(t) + 1)).magnitude <= 0.3f;
+
+    private static void SetPace(Trip t, float pace)
+    {
+        if (Mathf.Approximately(t.pace, pace) || t.walker == null) return;
+        t.pace = pace;
+        t.walker.ServerSetSpeed(T.customerWalkSpeed * pace);
     }
 
     private static bool GateHeld(Counter counter) =>
@@ -600,6 +673,7 @@ public sealed class CustomerJourney : MonoBehaviour
         walker.ServerAppear(at, t.ghost ? MapWalker.Body.AnyGhost : MapWalker.Body.Human, yaw);
         walker.ServerSetModelSeed(t.seed);
         walker.ServerSetSpeed(T.customerWalkSpeed);
+        t.pace = 1f;
         walker.ServerSay("");
         walker.ServerSetCustomer(true); // 4 Dec: steers around things / players, solid human, ghost touch
     }

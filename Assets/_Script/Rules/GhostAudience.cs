@@ -178,9 +178,44 @@ public sealed class GhostAudience : NetworkBehaviour
             if (members[i].gameObject.activeSelf != shown) members[i].gameObject.SetActive(shown);
             if (seatedLooks[i] != null) seatedLooks[i].SetActive(!standing);
             if (standingLooks[i] != null) standingLooks[i].SetActive(standing);
-            if (poses != null && poses[i] != null) poses[i].Sitting = !standing;
+            if (poses != null && poses[i] != null)
+            {
+                poses[i].Sitting = !standing;
+                poses[i].FitOnSeat(!standing ? SeatOf(i) : null); // 5 Dec: bottom ON the cushion (they floated)
+            }
             if (!standing) members[i].rotation = seatedRotations[i];
         }
+    }
+
+    // ---- 5 Dec (Mr.k): the audience sits ON the seats ------------------------------------------
+    //   Before, only the legs were bent (feet on the floor), so every audience ghost floated above its
+    //   seat. Now each one is fitted like the customers: its bottom 0.01 m above the cushion
+    //   (MapRuleTuning > NPC Sit Bottom Above Seat). Its seat = the cinema seat right under it.
+
+    private CinemaSeat[] memberSeats;
+    private bool seatsSearched;
+
+    private CinemaSeat SeatOf(int i)
+    {
+        if (!seatsSearched)
+        {
+            seatsSearched = true;
+            memberSeats = new CinemaSeat[Count];
+            CinemaSeat[] all = FindObjectsByType<CinemaSeat>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int m = 0; m < Count; m++)
+            {
+                if (members[m] == null) continue;
+                float best = 1.2f * 1.2f;
+                foreach (CinemaSeat s in all)
+                {
+                    Vector3 d = s.FloorPoint - members[m].position;
+                    if (Mathf.Abs(d.y) > 1.5f) continue;
+                    d.y = 0f;
+                    if (d.sqrMagnitude < best) { best = d.sqrMagnitude; memberSeats[m] = s; }
+                }
+            }
+        }
+        return memberSeats != null && i < memberSeats.Length ? memberSeats[i] : null;
     }
 
     /// <summary>Editor tool.</summary>

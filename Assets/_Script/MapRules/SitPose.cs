@@ -86,37 +86,52 @@ public sealed class SitPose : MonoBehaviour
 }
 
 /// <summary>
-/// 4 Dec 2026 (Mr.k): puts a seated NPC's hips ON the seat. Runs after CustomerModelVisual
-/// (which keeps the feet on the floor), every frame, from the animated pose. LOCAL ONLY, cosmetic.
-/// 5 Dec fix: the seat height is the OPEN cushion's top (CinemaSeat.SeatTopY). Before, it was the
-/// cushion as it is now - folded upright when the seat was not marked taken - so NPCs floated.
-/// Height: MapRuleTuning > npcSitHipAboveSeat. NPCs only (players are placed by SeatSystem).
+/// 4 Dec 2026 (Mr.k): puts a seated NPC ON the seat. Runs after CustomerModelVisual (feet on the floor),
+/// every frame, from the animated pose. LOCAL ONLY, cosmetic.
+/// 5 Dec fix (ghosts floated, humans a little): the NPC's BOTTOM goes on the cushion
+/// (MapRuleTuning > NPC Sit Bottom Above Seat, 0.01 m), measured on its own model once the legs are bent
+/// (SitFit). Before: "hips 0.08 m above the cushion", which floats on models whose hips sit low (ghosts).
+/// NPCs only (the local player: SeatBottomFit).
 /// </summary>
 [DefaultExecutionOrder(100)]
 [DisallowMultipleComponent]
 public sealed class SitHeight : MonoBehaviour
 {
     public SitPose Pose { get; set; }
-    public CinemaSeat Seat { get; set; }
 
+    public CinemaSeat Seat
+    {
+        get => seat;
+        set { if (value != seat) { seat = value; hipsToBottom = -1f; tries = 0; } }
+    }
+
+    private CinemaSeat seat;
+    private Animator animator;
     private Transform hips;
     private bool searched;
     private Vector3 baseLocal;
     private bool hasBase;
+    private float hipsToBottom = -1f;
+    private int tries;
 
     private void LateUpdate()
     {
         if (!hasBase) { baseLocal = transform.localPosition; hasBase = true; }
         transform.localPosition = baseLocal; // undo last frame's lift: measure from the grounded pose
-        if (Pose == null || !Pose.Sitting || Seat == null) return;
+        if (Pose == null || !Pose.Sitting || seat == null) return;
         if (!searched)
         {
             searched = true;
-            Animator animator = GetComponent<Animator>();
+            animator = GetComponent<Animator>();
             if (animator != null && animator.avatar != null && animator.avatar.isHuman) hips = animator.GetBoneTransform(HumanBodyBones.Hips);
         }
         if (hips == null) return;
-        float delta = Seat.SeatTopY + MapRuleTuning.Current.npcSitHipAboveSeat - hips.position.y;
+        if (hipsToBottom < 0f)
+        {
+            if (!SitFit.PoseReady(animator, hips) && ++tries < 60) return; // legs not bent yet
+            hipsToBottom = SitFit.HipsToBottom(animator, hips, seat.Facing * Vector3.forward, out _);
+        }
+        float delta = seat.SurfaceY + MapRuleTuning.Current.npcSitBottomAboveSeat - (hips.position.y - hipsToBottom);
         transform.position += Vector3.up * delta;
     }
 }

@@ -72,8 +72,34 @@ public sealed class CinemaSeat : MonoBehaviour, ILocalInteractable
         }
     }
 
+    private bool liveTopKnown;
+    private float liveTop;
+
+    /// <summary>
+    /// 5 Dec: the seat height a sitter's bottom goes on. Cushion fully open = its real top (measured once);
+    /// still folding = <see cref="SeatTopY"/> (worked out from the open pose).
+    /// </summary>
+    public float SurfaceY
+    {
+        get
+        {
+            if (open01 < 0.999f || cushion == null) return SeatTopY;
+            if (!liveTopKnown)
+            {
+                float top = float.NegativeInfinity;
+                foreach (Renderer r in cushion.GetComponentsInChildren<Renderer>(true))
+                    if (r != null && r.enabled) top = Mathf.Max(top, r.bounds.max.y);
+                if (float.IsNegativeInfinity(top)) return SeatTopY;
+                liveTop = top;
+                liveTopKnown = true;
+            }
+            return liveTop;
+        }
+    }
+
     private void MeasureSeatTop()
     {
+        if (!alreadyHinged) { HingeAtBottom(); ApplyFold(); }
         seatTopKnown = true;
         seatTopY = floorPoint.y + 0.45f; // fallback: a normal seat height
         if (cushion == null) return;
@@ -131,9 +157,50 @@ public sealed class CinemaSeat : MonoBehaviour, ILocalInteractable
 
     private void Start()
     {
+        HingeAtBottom();
         open01 = alwaysOpen ? 1f : 0f;
         ApplyFold();
     }
+
+    /// <summary>
+    /// 5 Dec fix (everyone sat high, "floating"): the setup tool opens the cushion by turning it around its
+    /// MIDDLE, so the open (flat) cushion stayed up at the height of the folded cushion's middle (armrest
+    /// height), and players / NPCs sat on that. A real cinema seat turns around its BOTTOM edge (the hinge):
+    /// the open cushion lies on the seat frame. Same open angle, only moved: done here at runtime, so the
+    /// seats do not need the setup tool again.
+    /// </summary>
+    private void HingeAtBottom()
+    {
+        if (cushion == null || alreadyHinged) return;
+        alreadyHinged = true;
+        Transform parent = cushion.parent;
+        Quaternion parentRot = parent != null ? parent.rotation : Quaternion.identity;
+        // The folded cushion: its middle and its bottom edge (world).
+        cushion.localPosition = closedLocalPosition;
+        cushion.localRotation = closedLocalRotation;
+        bool any = false;
+        Bounds b = default;
+        foreach (Renderer r in cushion.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r == null) continue;
+            if (!any) { b = r.bounds; any = true; }
+            else b.Encapsulate(r.bounds);
+        }
+        if (!any) return;
+        Vector3 middle = b.center;
+        Vector3 hinge = new Vector3(middle.x, b.min.y, middle.z);
+        // The open turn (world) = open rotation x inverse(closed rotation).
+        Quaternion turn = (parentRot * openLocalRotation) * Quaternion.Inverse(parentRot * closedLocalRotation);
+        // Turning around the hinge instead of the middle moves the result by (h - m) - turn * (h - m).
+        Vector3 offset = hinge - middle;
+        Vector3 shift = offset - turn * offset;
+        Vector3 openWorld = (parent != null ? parent.TransformPoint(openLocalPosition) : openLocalPosition) + shift;
+        openLocalPosition = parent != null ? parent.InverseTransformPoint(openWorld) : openWorld;
+        seatTopKnown = false;
+        liveTopKnown = false;
+    }
+
+    private bool alreadyHinged;
 
     private static GhostAudience audience;
     private static bool audienceSearched;

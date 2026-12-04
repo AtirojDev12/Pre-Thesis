@@ -167,8 +167,8 @@ public sealed class MapRuleTuning : ScriptableObject
     [Range(0.05f, 1.5f)] public float humanPushSeconds = 0.35f;
     [Tooltip("A human customer cannot get through (a shut door it may not open, or no way at all): it walks to the nearest player and says this.")]
     public string customerDoorClosedLine = "The door is closed... could you open it for me?";
-    [Tooltip("A seated customer's hips sit this high above the seat cushion (metres).")]
-    [Range(-0.2f, 0.4f)] public float npcSitHipAboveSeat = 0.08f;
+    [Tooltip("5 Dec: a seated NPC's BOTTOM is this high above the seat cushion (metres). Measured on its model.")]
+    [Range(-0.1f, 0.2f)] public float npcSitBottomAboveSeat = 0.01f;
 
     [Header("Seats (23 Nov)")]
     [Tooltip("A sitting player is lowered this much (metres), so the eyes are at sitting height.")]
